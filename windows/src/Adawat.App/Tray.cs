@@ -33,7 +33,11 @@ public sealed class Tray : IDisposable
         MenuItem Item(string title, Action action, string? icon = null)
         {
             var item = new MenuItem { Header = L10n.T(title) };
-            if (icon != null) item.Icon = new TextBlock { Text = icon, FontFamily = Theme.Icons, FontSize = 14 };
+            if (icon != null) item.Icon = new TextBlock
+            {
+                Text = icon, FontFamily = Theme.Icons, FontSize = 14, Foreground = Theme.Ink,
+                Background = System.Windows.Media.Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center,
+            };
             item.Click += (_, _) => action();
             return item;
         }

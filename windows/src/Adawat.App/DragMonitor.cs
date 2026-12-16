@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Windows.Threading;
 using Adawat.Core;
 
@@ -11,23 +13,26 @@ namespace Adawat.App;
 public sealed class DragMonitor : IDisposable
 {
     private readonly Native.HookProc _proc;
-    private IntPtr _hook;
+    private readonly Native.HookProc _keyboardProc;
+    private IntPtr _hook, _keyboardHook;
     private readonly DispatcherTimer _timer;
     private Native.POINT _downAt;
-    private bool _buttonDown, _moved, _shiftWas, _ctrlWas, _altWas, _tabWas;
+    private bool _buttonDown, _moved, _shiftWas, _ctrlWas, _altWas, _tabCaptured;
 
     /// <summary>A modifier key went down while files were being dragged, with the pointer position in screen pixels.</summary>
     public event Action<ModifierKey, System.Windows.Point>? KeyDuringDrag;
-    /// <summary>Tab was pressed during a file drag; true cycles backward when Shift is held.</summary>
+    /// <summary>Tab was intercepted while the wheel was open; true cycles backward when Shift is held.</summary>
     public event Action<bool>? PageSwitchDuringDrag;
     /// <summary>The left button came back up: the drag ended, dropped somewhere or cancelled.</summary>
     public event Action? DragEnded;
 
+    public Func<bool>? IsWheelOpen { get; set; }
     public bool IsDragging => _buttonDown && _moved;
 
     public DragMonitor()
     {
         _proc = Hook;
+        _keyboardProc = KeyboardHook;
         _timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) };
         _timer.Tick += (_, _) => Poll();
     }
@@ -36,6 +41,14 @@ public sealed class DragMonitor : IDisposable
     {
         if (_hook != IntPtr.Zero) return;
         _hook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, _proc, Native.GetModuleHandle(null), 0);
+        _keyboardHook = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, _keyboardProc, Native.GetModuleHandle(null), 0);
+        if (_keyboardHook == IntPtr.Zero)
+        {
+            var error = Marshal.GetLastWin32Error();
+            if (_hook != IntPtr.Zero) Native.UnhookWindowsHookEx(_hook);
+            _hook = IntPtr.Zero;
+            throw new Win32Exception(error, "Could not install the keyboard hook required to handle Tab during a drag.");
+        }
     }
 
     private IntPtr Hook(int code, IntPtr wParam, IntPtr lParam)
@@ -54,7 +67,6 @@ public sealed class DragMonitor : IDisposable
                     _shiftWas = Native.IsDown(Native.VK_SHIFT);
                     _ctrlWas = Native.IsDown(Native.VK_CONTROL);
                     _altWas = Native.IsDown(Native.VK_MENU);
-                    _tabWas = Native.IsDown(Native.VK_TAB);
                     _timer.Start();
                     break;
                 case Native.WM_MOUSEMOVE when _buttonDown && !_moved:
@@ -74,7 +86,6 @@ public sealed class DragMonitor : IDisposable
     {
         _buttonDown = false;
         _moved = false;
-        _tabWas = false;
         _timer.Stop();
         DragEnded?.Invoke();
     }
@@ -94,7 +105,6 @@ public sealed class DragMonitor : IDisposable
         Check(Native.VK_SHIFT, ref _shiftWas, ModifierKey.Shift);
         Check(Native.VK_CONTROL, ref _ctrlWas, ModifierKey.Ctrl);
         Check(Native.VK_MENU, ref _altWas, ModifierKey.Alt);
-        CheckTab();
     }
 
     private void Check(int key, ref bool was, ModifierKey modifier)
@@ -106,18 +116,39 @@ public sealed class DragMonitor : IDisposable
         was = down;
     }
 
-    private void CheckTab()
+    private IntPtr KeyboardHook(int code, IntPtr wParam, IntPtr lParam)
     {
-        var down = Native.IsDown(Native.VK_TAB);
-        if (down && !_tabWas && _moved && Native.ShellDragInProgress())
-            PageSwitchDuringDrag?.Invoke(Native.IsDown(Native.VK_SHIFT));
-        _tabWas = down;
+        if (code >= 0)
+        {
+            var key = Marshal.PtrToStructure<Native.KBDLLHOOKSTRUCT>(lParam);
+            if (key.VkCode == Native.VK_TAB)
+            {
+                var message = (int)wParam;
+                var down = message is Native.WM_KEYDOWN or Native.WM_SYSKEYDOWN;
+                var up = message is Native.WM_KEYUP or Native.WM_SYSKEYUP;
+                if (up && _tabCaptured)
+                {
+                    _tabCaptured = false;
+                    return new IntPtr(1);
+                }
+                if (down && _tabCaptured) return new IntPtr(1);
+                if (down && _buttonDown && _moved && Native.ShellDragInProgress() && IsWheelOpen?.Invoke() == true)
+                {
+                    _tabCaptured = true;
+                    PageSwitchDuringDrag?.Invoke(Native.IsDown(Native.VK_SHIFT));
+                    return new IntPtr(1);
+                }
+            }
+        }
+        return Native.CallNextHookEx(_keyboardHook, code, wParam, lParam);
     }
 
     public void Dispose()
     {
         _timer.Stop();
         if (_hook != IntPtr.Zero) Native.UnhookWindowsHookEx(_hook);
+        if (_keyboardHook != IntPtr.Zero) Native.UnhookWindowsHookEx(_keyboardHook);
         _hook = IntPtr.Zero;
+        _keyboardHook = IntPtr.Zero;
     }
 }

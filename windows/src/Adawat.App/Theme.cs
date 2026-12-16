@@ -18,6 +18,9 @@ public static class Theme
     public static readonly SolidColorBrush Ink = new(Color.FromRgb(0x28, 0x2B, 0x29));
     public static readonly SolidColorBrush Muted = new(Color.FromRgb(0x75, 0x75, 0x75));
     public static readonly SolidColorBrush Surface = new(Color.FromRgb(0xFA, 0xFA, 0xFB));
+    public static readonly SolidColorBrush MenuSurface = new(Color.FromRgb(0xFA, 0xFA, 0xFB));
+    public static readonly SolidColorBrush MenuItemHover = new(Color.FromRgb(0xEC, 0xEE, 0xF2));
+    public static readonly SolidColorBrush MenuBorder = new(Color.FromRgb(0xDA, 0xDC, 0xE0));
     public static readonly SolidColorBrush Card = new(Color.FromArgb(0x0B, 0, 0, 0));
     public static readonly SolidColorBrush InputSurface = new(Colors.White);
     public static readonly SolidColorBrush FloatingSurface = new(Color.FromArgb(0xF2, 0xFA, 0xFA, 0xFB));
@@ -57,6 +60,9 @@ public static class Theme
         Set(Ink, IsDark ? Color.FromRgb(0xF1, 0xF2, 0xF6) : Color.FromRgb(0x28, 0x2B, 0x29));
         Set(Muted, IsDark ? Color.FromRgb(0xA3, 0xA7, 0xB4) : Color.FromRgb(0x75, 0x75, 0x75));
         Set(Surface, IsDark ? Color.FromRgb(0x0D, 0x0E, 0x12) : Color.FromRgb(0xFA, 0xFA, 0xFB));
+        Set(MenuSurface, IsDark ? Color.FromRgb(0x14, 0x16, 0x1D) : Color.FromRgb(0xFA, 0xFA, 0xFB));
+        Set(MenuItemHover, IsDark ? Color.FromRgb(0x1E, 0x22, 0x2D) : Color.FromRgb(0xEC, 0xEE, 0xF2));
+        Set(MenuBorder, IsDark ? Color.FromRgb(0x35, 0x38, 0x44) : Color.FromRgb(0xDA, 0xDC, 0xE0));
         Set(Card, IsDark ? Color.FromRgb(0x16, 0x18, 0x1F) : Color.FromArgb(0x0B, 0, 0, 0));
         Set(InputSurface, IsDark ? Color.FromRgb(0x16, 0x18, 0x1F) : Colors.White);
         Set(FloatingSurface, IsDark ? Color.FromArgb(0xF5, 0x0D, 0x0E, 0x12) : Color.FromArgb(0xF2, 0xFA, 0xFA, 0xFB));

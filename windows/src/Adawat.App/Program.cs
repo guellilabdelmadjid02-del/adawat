@@ -16,6 +16,7 @@ public static class Program
             var lang = Array.IndexOf(args, "--lang");
             if (lang >= 0 && lang + 1 < args.Length) L10n.Override(args[lang + 1]);
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            UI.InstallGlobalStyles(app);
             return Snapshots.Run(app, args.Where((a, i) => a != "--lang" && (i == 0 || args[i - 1] != "--lang")).ToArray());
         }
         using var single = new Mutex(true, "Local\\Adawat.SingleInstance", out var first);
@@ -52,6 +53,7 @@ public sealed class AdawatApp : Application
         UI.InstallGlobalStyles(this);
         Log.Write($"started {typeof(AdawatApp).Assembly.GetName().Version} on {Environment.OSVersion}");
         _wheel = new WheelWindow();
+        _drags.IsWheelOpen = () => _wheel.IsWheelShown;
         _drags.KeyDuringDrag += (key, point) =>
         {
             var settings = Settings.Current;
@@ -60,7 +62,10 @@ public sealed class AdawatApp : Application
         };
         _drags.PageSwitchDuringDrag += backwards =>
         {
-            if (_wheel.IsWheelShown) _wheel.CyclePage(backwards);
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_wheel.IsWheelShown) _wheel.CyclePage(backwards);
+            }, System.Windows.Threading.DispatcherPriority.Input);
         };
         _drags.DragEnded += () =>
         {

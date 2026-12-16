@@ -95,7 +95,7 @@ public sealed class WheelWindow : Window
     // Petals are redrawn as the hover moves; were they hit-testable, the element under the pointer would vanish mid-drag and
     // Windows would show "no drop". The steady background takes the drag, and the angle decides the petal.
     private readonly Canvas _petals = new() { Width = WheelGeometry.Size, Height = WheelGeometry.Size, IsHitTestVisible = false };
-    private readonly TextBlock _pageTitle = new() { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Ink, FontSize = 10.5, FontWeight = FontWeights.SemiBold, MaxWidth = 76, IsHitTestVisible = false };
+    private readonly TextBlock _pageTitle = new() { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Ink, FontSize = 10.5, FontWeight = FontWeights.SemiBold, MaxWidth = 84, IsHitTestVisible = false };
     private readonly TextBlock _center = new() { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Ink, MaxWidth = 72, Opacity = 0, IsHitTestVisible = false };
     private readonly ScaleTransform _scale = new(0.9, 0.9, WheelGeometry.Size / 2, WheelGeometry.Size / 2);
     private IReadOnlyList<AdawatOperation> _operations = [];
@@ -131,18 +131,18 @@ public sealed class WheelWindow : Window
         disc.OpacityMask = new DrawingBrush(new GeometryDrawing(Brushes.Black, null,
             new CombinedGeometry(GeometryCombineMode.Exclude, new EllipseGeometry(new Point(WheelGeometry.Size / 2, WheelGeometry.Size / 2), WheelGeometry.OuterRadius + 6.5, WheelGeometry.OuterRadius + 6.5), hole)))
         { Stretch = Stretch.None, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new Rect(WheelGeometry.Size / 2 - WheelGeometry.OuterRadius - 6.5, WheelGeometry.Size / 2 - WheelGeometry.OuterRadius - 6.5, (WheelGeometry.OuterRadius + 6.5) * 2, (WheelGeometry.OuterRadius + 6.5) * 2) };
-        var centerContent = new Grid();
+        var centerContent = new Grid { Width = 88, Height = 62 };
         centerContent.Children.Add(_pageTitle);
         centerContent.Children.Add(_center);
         var centerPill = new Border
         {
             Child = centerContent, Background = Theme.HubSurface, CornerRadius = new CornerRadius(24),
             BorderBrush = Theme.Border, BorderThickness = new Thickness(1),
-            Padding = new Thickness(8, 6, 8, 6), MinHeight = 32, MinWidth = 70, IsHitTestVisible = false,
+            Padding = new Thickness(4), MinHeight = 70, MinWidth = 96, IsHitTestVisible = false,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             Effect = new DropShadowEffect { BlurRadius = 6, ShadowDepth = 2, Direction = 270, Opacity = 0.1 },
         };
-        _pageTitle.VerticalAlignment = VerticalAlignment.Center;
+        _pageTitle.VerticalAlignment = VerticalAlignment.Top;
         _center.VerticalAlignment = VerticalAlignment.Center;
         _root.Children.Add(disc);
         _root.Children.Add(_petals);

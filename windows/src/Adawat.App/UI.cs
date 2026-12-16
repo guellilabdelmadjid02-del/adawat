@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -22,16 +23,8 @@ public static class UI
             new Setter(Control.PaddingProperty, new Thickness(4)),
             new Setter(TextBoxBase.CaretBrushProperty, Theme.Accent),
             new Setter(TextBoxBase.SelectionBrushProperty, Theme.AccentSoft));
-        resources[typeof(ComboBox)] = StyleFor(typeof(ComboBox),
-            new Setter(Control.ForegroundProperty, Theme.Ink),
-            new Setter(Control.BackgroundProperty, Theme.InputSurface),
-            new Setter(Control.BorderBrushProperty, Theme.Border));
-        var comboBoxItemStyle = StyleFor(typeof(ComboBoxItem),
-            new Setter(Control.ForegroundProperty, Theme.Ink),
-            new Setter(Control.BackgroundProperty, Theme.InputSurface));
-        comboBoxItemStyle.Triggers.Add(new Trigger { Property = UIElement.IsMouseOverProperty, Value = true, Setters = { new Setter(Control.BackgroundProperty, Theme.ButtonHover) } });
-        comboBoxItemStyle.Triggers.Add(new Trigger { Property = Selector.IsSelectedProperty, Value = true, Setters = { new Setter(Control.BackgroundProperty, Theme.SelectedSurface) } });
-        resources[typeof(ComboBoxItem)] = comboBoxItemStyle;
+        resources[typeof(ComboBox)] = ComboBoxStyle();
+        resources[typeof(ComboBoxItem)] = ComboBoxItemStyle();
         resources[typeof(CheckBox)] = StyleFor(typeof(CheckBox),
             new Setter(Control.ForegroundProperty, Theme.Ink));
         resources[typeof(Slider)] = StyleFor(typeof(Slider),
@@ -40,25 +33,272 @@ public static class UI
         resources[typeof(ProgressBar)] = StyleFor(typeof(ProgressBar),
             new Setter(Control.ForegroundProperty, Theme.Accent),
             new Setter(Control.BackgroundProperty, Theme.ButtonFill));
-        resources[typeof(ContextMenu)] = StyleFor(typeof(ContextMenu),
-            new Setter(Control.ForegroundProperty, Theme.Ink),
-            new Setter(Control.BackgroundProperty, Theme.Surface),
-            new Setter(Control.BorderBrushProperty, Theme.Border),
-            new Setter(Control.BorderThicknessProperty, new Thickness(1)),
-            new Setter(Control.FontFamilyProperty, Theme.Font));
-        var menuItemStyle = StyleFor(typeof(MenuItem),
-            new Setter(Control.ForegroundProperty, Theme.Ink),
-            new Setter(Control.BackgroundProperty, Theme.Surface),
-            new Setter(Control.PaddingProperty, new Thickness(8, 5, 8, 5)));
-        menuItemStyle.Triggers.Add(new Trigger { Property = MenuItem.IsHighlightedProperty, Value = true, Setters = { new Setter(Control.BackgroundProperty, Theme.ButtonHover) } });
-        resources[typeof(MenuItem)] = menuItemStyle;
+        resources[typeof(ContextMenu)] = ContextMenuStyle();
+        resources[typeof(MenuItem)] = MenuItemStyle();
+        resources[typeof(Separator)] = SeparatorStyle();
         resources[typeof(ToolTip)] = StyleFor(typeof(ToolTip),
             new Setter(Control.ForegroundProperty, Theme.Ink),
-            new Setter(Control.BackgroundProperty, Theme.Surface),
-            new Setter(Control.BorderBrushProperty, Theme.Border),
+            new Setter(Control.BackgroundProperty, Theme.MenuSurface),
+            new Setter(Control.BorderBrushProperty, Theme.MenuBorder),
             new Setter(Control.BorderThicknessProperty, new Thickness(1)),
             new Setter(Control.PaddingProperty, new Thickness(8, 5, 8, 5)),
             new Setter(Control.FontFamilyProperty, Theme.Font));
+    }
+
+    private static Style ComboBoxStyle()
+    {
+        var template = new ControlTemplate(typeof(ComboBox));
+        var root = new FrameworkElementFactory(typeof(Grid));
+        var border = new FrameworkElementFactory(typeof(Border), "ComboBoxBorder");
+        border.SetBinding(Border.BackgroundProperty, TemplatedParent(nameof(Control.Background)));
+        border.SetBinding(Border.BorderBrushProperty, TemplatedParent(nameof(Control.BorderBrush)));
+        border.SetBinding(Border.BorderThicknessProperty, TemplatedParent(nameof(Control.BorderThickness)));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
+        root.AppendChild(border);
+
+        var selection = new FrameworkElementFactory(typeof(ContentPresenter), "SelectionBox");
+        selection.SetBinding(ContentPresenter.ContentProperty, TemplatedParent("SelectionBoxItem"));
+        selection.SetBinding(ContentPresenter.ContentTemplateProperty, TemplatedParent("SelectionBoxItemTemplate"));
+        selection.SetBinding(ContentPresenter.ContentTemplateSelectorProperty, TemplatedParent(nameof(ItemsControl.ItemTemplateSelector)));
+        selection.SetBinding(ContentPresenter.ContentStringFormatProperty, TemplatedParent(nameof(ItemsControl.ItemStringFormat)));
+        selection.SetValue(FrameworkElement.MarginProperty, new Thickness(8, 2, 30, 2));
+        selection.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        selection.SetValue(UIElement.IsHitTestVisibleProperty, false);
+        root.AppendChild(selection);
+
+        var toggle = new FrameworkElementFactory(typeof(ToggleButton), "DropDownToggle");
+        toggle.SetValue(FrameworkElement.WidthProperty, 28.0);
+        toggle.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Right);
+        toggle.SetValue(UIElement.FocusableProperty, false);
+        toggle.SetBinding(ToggleButton.IsCheckedProperty, TemplatedParent("IsDropDownOpen", BindingMode.TwoWay));
+        toggle.SetValue(Control.TemplateProperty, ComboBoxToggleTemplate());
+        root.AppendChild(toggle);
+
+        var popup = new FrameworkElementFactory(typeof(Popup), "PART_Popup");
+        popup.SetValue(Popup.PlacementProperty, PlacementMode.Bottom);
+        popup.SetValue(Popup.AllowsTransparencyProperty, true);
+        popup.SetValue(Popup.FocusableProperty, false);
+        popup.SetValue(Popup.PopupAnimationProperty, PopupAnimation.Fade);
+        popup.SetBinding(Popup.PlacementTargetProperty, TemplatedParent());
+        popup.SetBinding(Popup.IsOpenProperty, TemplatedParent("IsDropDownOpen", BindingMode.TwoWay));
+        var dropBorder = new FrameworkElementFactory(typeof(Border), "DropDownBorder");
+        dropBorder.SetValue(Border.BackgroundProperty, Theme.MenuSurface);
+        dropBorder.SetValue(Border.BorderBrushProperty, Theme.MenuBorder);
+        dropBorder.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        dropBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
+        dropBorder.SetValue(FrameworkElement.MaxHeightProperty, 320.0);
+        dropBorder.SetBinding(FrameworkElement.MinWidthProperty, TemplatedParent(nameof(FrameworkElement.ActualWidth)));
+        var scroll = new FrameworkElementFactory(typeof(ScrollViewer), "DropDownScrollViewer");
+        scroll.SetValue(ScrollViewer.CanContentScrollProperty, true);
+        scroll.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
+        scroll.SetValue(UIElement.FocusableProperty, false);
+        var items = new FrameworkElementFactory(typeof(ItemsPresenter), "ItemsPresenter");
+        items.SetValue(KeyboardNavigation.DirectionalNavigationProperty, KeyboardNavigationMode.Contained);
+        items.SetValue(KeyboardNavigation.TabNavigationProperty, KeyboardNavigationMode.Contained);
+        scroll.AppendChild(items);
+        dropBorder.AppendChild(scroll);
+        popup.AppendChild(dropBorder);
+        root.AppendChild(popup);
+        template.VisualTree = root;
+        template.Triggers.Add(new Trigger
+        {
+            Property = UIElement.IsKeyboardFocusWithinProperty,
+            Value = true,
+            Setters = { new Setter(Control.BorderBrushProperty, Theme.Accent, "ComboBoxBorder") },
+        });
+        template.Triggers.Add(new Trigger
+        {
+            Property = UIElement.IsMouseOverProperty,
+            Value = true,
+            Setters = { new Setter(Control.BorderBrushProperty, Theme.Accent, "ComboBoxBorder") },
+        });
+
+        var style = StyleFor(typeof(ComboBox),
+            new Setter(Control.ForegroundProperty, Theme.Ink),
+            new Setter(Control.BackgroundProperty, Theme.InputSurface),
+            new Setter(Control.BorderBrushProperty, Theme.Border),
+            new Setter(Control.BorderThicknessProperty, new Thickness(1)),
+            new Setter(Control.FontFamilyProperty, Theme.Font),
+            new Setter(FrameworkElement.MinHeightProperty, 30.0),
+            new Setter(Control.TemplateProperty, template));
+        style.Triggers.Add(new Trigger
+        {
+            Property = UIElement.IsEnabledProperty,
+            Value = false,
+            Setters = { new Setter(UIElement.OpacityProperty, 0.6) },
+        });
+        return style;
+    }
+
+    private static ControlTemplate ComboBoxToggleTemplate()
+    {
+        var template = new ControlTemplate(typeof(ToggleButton));
+        var border = new FrameworkElementFactory(typeof(Border), "ToggleBorder");
+        border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(0, 5, 5, 0));
+        var arrow = new FrameworkElementFactory(typeof(TextBlock), "ComboArrow");
+        arrow.SetValue(TextBlock.TextProperty, "");
+        arrow.SetValue(TextBlock.FontFamilyProperty, Theme.Icons);
+        arrow.SetValue(TextBlock.FontSizeProperty, 10.0);
+        arrow.SetValue(TextBlock.ForegroundProperty, Theme.Muted);
+        arrow.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        arrow.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        arrow.SetValue(UIElement.IsHitTestVisibleProperty, false);
+        border.AppendChild(arrow);
+        template.VisualTree = border;
+        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(Border.BackgroundProperty, Theme.MenuItemHover, "ToggleBorder"));
+        hover.Setters.Add(new Setter(TextBlock.ForegroundProperty, Theme.Ink, "ComboArrow"));
+        template.Triggers.Add(hover);
+        var pressed = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
+        pressed.Setters.Add(new Setter(Border.BackgroundProperty, Theme.SelectedSurface, "ToggleBorder"));
+        template.Triggers.Add(pressed);
+        return template;
+    }
+
+    private static Style ComboBoxItemStyle()
+    {
+        var template = new ControlTemplate(typeof(ComboBoxItem));
+        var border = new FrameworkElementFactory(typeof(Border), "ComboBoxItemBorder");
+        border.SetBinding(Border.BackgroundProperty, TemplatedParent(nameof(Control.Background)));
+        border.SetBinding(Border.BorderBrushProperty, TemplatedParent(nameof(Control.BorderBrush)));
+        border.SetBinding(Border.BorderThicknessProperty, TemplatedParent(nameof(Control.BorderThickness)));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
+        var content = new FrameworkElementFactory(typeof(ContentPresenter), "ComboBoxItemContent");
+        content.SetBinding(ContentPresenter.ContentProperty, TemplatedParent(nameof(ContentControl.Content)));
+        content.SetBinding(ContentPresenter.ContentTemplateProperty, TemplatedParent(nameof(ContentControl.ContentTemplate)));
+        content.SetBinding(ContentPresenter.ContentTemplateSelectorProperty, TemplatedParent(nameof(ContentControl.ContentTemplateSelector)));
+        content.SetBinding(ContentPresenter.ContentStringFormatProperty, TemplatedParent(nameof(ContentControl.ContentStringFormat)));
+        content.SetValue(FrameworkElement.MarginProperty, new Thickness(8, 5, 8, 5));
+        content.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        border.AppendChild(content);
+        template.VisualTree = border;
+
+        var style = StyleFor(typeof(ComboBoxItem),
+            new Setter(Control.ForegroundProperty, Theme.Ink),
+            new Setter(Control.BackgroundProperty, Brushes.Transparent),
+            new Setter(Control.BorderThicknessProperty, new Thickness(0)),
+            new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch),
+            new Setter(Control.TemplateProperty, template));
+        style.Triggers.Add(new Trigger
+        {
+            Property = UIElement.IsMouseOverProperty,
+            Value = true,
+            Setters = { new Setter(Control.BackgroundProperty, Theme.MenuItemHover) },
+        });
+        style.Triggers.Add(new Trigger
+        {
+            Property = Selector.IsSelectedProperty,
+            Value = true,
+            Setters =
+            {
+                new Setter(Control.BackgroundProperty, Theme.SelectedSurface),
+                new Setter(Control.ForegroundProperty, Theme.Ink),
+            },
+        });
+        return style;
+    }
+
+    private static Style ContextMenuStyle()
+    {
+        var template = new ControlTemplate(typeof(ContextMenu));
+        var border = new FrameworkElementFactory(typeof(Border), "ContextMenuBorder");
+        border.SetBinding(Border.BackgroundProperty, TemplatedParent(nameof(Control.Background)));
+        border.SetBinding(Border.BorderBrushProperty, TemplatedParent(nameof(Control.BorderBrush)));
+        border.SetBinding(Border.BorderThicknessProperty, TemplatedParent(nameof(Control.BorderThickness)));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+        border.SetValue(Border.PaddingProperty, new Thickness(4));
+        var items = new FrameworkElementFactory(typeof(ItemsPresenter), "ItemsPresenter");
+        items.SetValue(KeyboardNavigation.DirectionalNavigationProperty, KeyboardNavigationMode.Cycle);
+        items.SetValue(KeyboardNavigation.TabNavigationProperty, KeyboardNavigationMode.Cycle);
+        border.AppendChild(items);
+        template.VisualTree = border;
+
+        return StyleFor(typeof(ContextMenu),
+            new Setter(Control.ForegroundProperty, Theme.Ink),
+            new Setter(Control.BackgroundProperty, Theme.MenuSurface),
+            new Setter(Control.BorderBrushProperty, Theme.MenuBorder),
+            new Setter(Control.BorderThicknessProperty, new Thickness(1)),
+            new Setter(Control.FontFamilyProperty, Theme.Font),
+            new Setter(Control.TemplateProperty, template));
+    }
+
+    private static Style MenuItemStyle()
+    {
+        var template = new ControlTemplate(typeof(MenuItem));
+        var border = new FrameworkElementFactory(typeof(Border), "MenuItemBorder");
+        border.SetBinding(Border.BackgroundProperty, TemplatedParent(nameof(Control.Background)));
+        border.SetBinding(Border.BorderBrushProperty, TemplatedParent(nameof(Control.BorderBrush)));
+        border.SetBinding(Border.BorderThicknessProperty, TemplatedParent(nameof(Control.BorderThickness)));
+        border.SetBinding(Border.PaddingProperty, TemplatedParent(nameof(Control.Padding)));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+        var row = new FrameworkElementFactory(typeof(DockPanel));
+        row.SetValue(DockPanel.LastChildFillProperty, true);
+        var icon = new FrameworkElementFactory(typeof(ContentPresenter), "Icon");
+        icon.SetBinding(ContentPresenter.ContentProperty, TemplatedParent("Icon"));
+        icon.SetValue(FrameworkElement.WidthProperty, 20.0);
+        icon.SetValue(FrameworkElement.MarginProperty, new Thickness(3, 0, 8, 0));
+        icon.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        icon.SetValue(DockPanel.DockProperty, Dock.Left);
+        var header = new FrameworkElementFactory(typeof(ContentPresenter), "Header");
+        header.SetValue(ContentPresenter.ContentSourceProperty, "Header");
+        header.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        row.AppendChild(icon);
+        row.AppendChild(header);
+        border.AppendChild(row);
+        template.VisualTree = border;
+
+        var style = StyleFor(typeof(MenuItem),
+            new Setter(Control.ForegroundProperty, Theme.Ink),
+            new Setter(Control.BackgroundProperty, Theme.MenuSurface),
+            new Setter(Control.BorderBrushProperty, Theme.MenuBorder),
+            new Setter(Control.BorderThicknessProperty, new Thickness(0)),
+            new Setter(Control.PaddingProperty, new Thickness(8, 6, 10, 6)),
+            new Setter(Control.FontFamilyProperty, Theme.Font),
+            new Setter(Control.TemplateProperty, template));
+        style.Triggers.Add(new Trigger
+        {
+            Property = MenuItem.IsHighlightedProperty,
+            Value = true,
+            Setters =
+            {
+                new Setter(Control.BackgroundProperty, Theme.MenuItemHover),
+                new Setter(Control.ForegroundProperty, Theme.Ink),
+            },
+        });
+        style.Triggers.Add(new Trigger
+        {
+            Property = UIElement.IsEnabledProperty,
+            Value = false,
+            Setters =
+            {
+                new Setter(Control.ForegroundProperty, Theme.Muted),
+                new Setter(UIElement.OpacityProperty, 0.7),
+            },
+        });
+        return style;
+    }
+
+    private static Style SeparatorStyle()
+    {
+        var template = new ControlTemplate(typeof(Separator));
+        var line = new FrameworkElementFactory(typeof(Border));
+        line.SetBinding(Border.BackgroundProperty, TemplatedParent(nameof(Control.Background)));
+        line.SetValue(FrameworkElement.HeightProperty, 1.0);
+        line.SetValue(FrameworkElement.MarginProperty, new Thickness(8, 3, 8, 3));
+        line.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        template.VisualTree = line;
+        return StyleFor(typeof(Separator),
+            new Setter(Control.BackgroundProperty, Theme.MenuBorder),
+            new Setter(FrameworkElement.HeightProperty, 9.0),
+            new Setter(Control.TemplateProperty, template));
+    }
+
+    private static Binding TemplatedParent(string? path = null, BindingMode mode = BindingMode.OneWay)
+    {
+        var binding = new Binding { RelativeSource = new RelativeSource(RelativeSourceMode.TemplatedParent), Mode = mode };
+        if (!string.IsNullOrEmpty(path)) binding.Path = new PropertyPath(path);
+        return binding;
     }
 
     public static TextBlock Text(string text, double size = 13, FontWeight? weight = null, Brush? color = null, bool wrap = false) => new()
@@ -194,7 +434,7 @@ public static class UI
 
     public static ComboBox Picker<T>(IReadOnlyList<(T Value, string Title)> options, T selected, Action<T> changed)
     {
-        var box = new ComboBox { FontFamily = Theme.Font, FontSize = 12.5, MinWidth = 120, VerticalAlignment = VerticalAlignment.Center,
+        var box = new ComboBox { FontFamily = Theme.Font, FontSize = 12.5, MinWidth = 145, VerticalAlignment = VerticalAlignment.Center,
                                  Foreground = Theme.Ink, Background = Theme.InputSurface, BorderBrush = Theme.Border };
         foreach (var option in options) box.Items.Add(L10n.T(option.Title));
         box.SelectedIndex = Math.Max(0, options.Select(o => o.Value).ToList().IndexOf(selected));

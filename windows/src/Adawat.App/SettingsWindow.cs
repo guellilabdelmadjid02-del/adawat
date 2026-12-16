@@ -23,36 +23,42 @@ public static class SettingsWindow
     public static ToolWindow Make()
     {
         var settings = Settings.Current;
-        var window = new ToolWindow("Adawat Settings", 460);
+        var window = new ToolWindow("Adawat Settings", 500);
         var stack = new StackPanel();
         void Section(string title) { stack.Children.Add(UI.Text(title, 12, FontWeights.SemiBold, Theme.Muted).Pad(0, 6)); }
+        Grid Row(string title, UIElement control)
+        {
+            var row = UI.Row(title, control, 34);
+            row.Margin = new Thickness(0, 1, 0, 1);
+            return row;
+        }
         void Save() => settings.Save();
         (ModifierKey, string)[] keys = [(ModifierKey.Shift, "Shift"), (ModifierKey.Ctrl, "Ctrl"), (ModifierKey.Alt, "Alt"), (ModifierKey.None, "None")];
 
         Section("Appearance");
-        stack.Children.Add(UI.Row("Color theme", UI.Picker(
+        stack.Children.Add(Row("Color theme", UI.Picker(
             [(ThemeMode.System, "Follow system"), (ThemeMode.Light, "Light mode"), (ThemeMode.Dark, "Dark mode")],
             settings.Theme, mode => { settings.Theme = mode; Save(); Theme.SetMode(mode); })));
         stack.Children.Add(UI.Divider());
 
         Section("Shortcuts while dragging");
-        stack.Children.Add(UI.Row("Convert wheel", UI.Picker(keys, settings.ConvertKey, k => { settings.ConvertKey = k; Save(); })));
-        stack.Children.Add(UI.Row("Tools wheel", UI.Picker(keys, settings.ToolsKey, k => { settings.ToolsKey = k; Save(); })));
-        stack.Children.Add(UI.Row("Actions wheel", UI.Picker(keys, settings.ActionsKey, k => { settings.ActionsKey = k; Save(); })));
+        stack.Children.Add(Row("Convert wheel", UI.Picker(keys, settings.ConvertKey, k => { settings.ConvertKey = k; Save(); })));
+        stack.Children.Add(Row("Tools wheel", UI.Picker(keys, settings.ToolsKey, k => { settings.ToolsKey = k; Save(); })));
+        stack.Children.Add(Row("Actions wheel", UI.Picker(keys, settings.ActionsKey, k => { settings.ActionsKey = k; Save(); })));
         stack.Children.Add(UI.Caption("Drag files anywhere, then press the key to open its wheel right away."));
         stack.Children.Add(UI.Divider());
 
         Section("Results");
-        stack.Children.Add(UI.Row("Save results", UI.Picker([(OutputLocation.NextToOriginal, "Next to the original"), (OutputLocation.Downloads, "Downloads folder"), (OutputLocation.Desktop, "Desktop")],
+        stack.Children.Add(Row("Save results", UI.Picker([(OutputLocation.NextToOriginal, "Next to the original"), (OutputLocation.Downloads, "Downloads folder"), (OutputLocation.Desktop, "Desktop")],
                                                              settings.OutputLocation, v => { settings.OutputLocation = v; Save(); })));
         stack.Children.Add(UI.Check("Show results in a Float", settings.ShowResultsInFloat, v => { settings.ShowResultsInFloat = v; Save(); }).Pad(0, 4));
         stack.Children.Add(UI.Check("Sound and haptic feedback", settings.PlaySounds, v => { settings.PlaySounds = v; Save(); }).Pad(0, 4));
         stack.Children.Add(UI.Divider());
 
         Section("Compression");
-        stack.Children.Add(UI.Row("Default preset", UI.Segmented([(CompressPreset.Light, "Light"), (CompressPreset.Balanced, "Balanced"), (CompressPreset.Strong, "Strong")],
+        stack.Children.Add(Row("Default preset", UI.Segmented([(CompressPreset.Light, "Light"), (CompressPreset.Balanced, "Balanced"), (CompressPreset.Strong, "Strong")],
                                                                  settings.CompressPreset, v => { settings.CompressPreset = v; Save(); })));
-        stack.Children.Add(UI.Row("Video", UI.Segmented([(VideoQuality.High, "High quality"), (VideoQuality.Balanced, "Balanced"), (VideoQuality.Small, "Smallest file")],
+        stack.Children.Add(Row("Video", UI.Segmented([(VideoQuality.High, "High quality"), (VideoQuality.Balanced, "Balanced"), (VideoQuality.Small, "Smallest file")],
                                                         settings.VideoQuality, v => { settings.VideoQuality = v; Save(); })));
         stack.Children.Add(UI.Divider());
 
@@ -64,7 +70,7 @@ public static class SettingsWindow
             Application.Current.Shutdown();
         });
         restart.Visibility = Visibility.Collapsed;
-        stack.Children.Add(UI.Row("Language", UI.Picker([("ar", "العربية"), ("en", "English")], settings.Language, v =>
+        stack.Children.Add(Row("Language", UI.Picker([("ar", "العربية"), ("en", "English")], settings.Language, v =>
         {
             settings.Language = v;
             Save();
