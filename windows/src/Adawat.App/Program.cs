@@ -48,6 +48,8 @@ public sealed class AdawatApp : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        Theme.SetMode(Settings.Current.Theme);
+        UI.InstallGlobalStyles(this);
         Log.Write($"started {typeof(AdawatApp).Assembly.GetName().Version} on {Environment.OSVersion}");
         _wheel = new WheelWindow();
         _drags.KeyDuringDrag += (key, point) =>
@@ -55,6 +57,10 @@ public sealed class AdawatApp : Application
             var settings = Settings.Current;
             WheelMode? mode = key == settings.ConvertKey ? WheelMode.Convert : key == settings.ToolsKey ? WheelMode.Tools : key == settings.ActionsKey ? WheelMode.Actions : null;
             if (mode is { } m) _wheel.Show(m, point);
+        };
+        _drags.PageSwitchDuringDrag += backwards =>
+        {
+            if (_wheel.IsWheelShown) _wheel.CyclePage(backwards);
         };
         _drags.DragEnded += () =>
         {

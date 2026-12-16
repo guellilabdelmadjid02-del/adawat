@@ -95,12 +95,15 @@ public sealed class WheelWindow : Window
     // Petals are redrawn as the hover moves; were they hit-testable, the element under the pointer would vanish mid-drag and
     // Windows would show "no drop". The steady background takes the drag, and the angle decides the petal.
     private readonly Canvas _petals = new() { Width = WheelGeometry.Size, Height = WheelGeometry.Size, IsHitTestVisible = false };
-    private readonly TextBlock _center = new() { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Black, MaxWidth = 64 };
+    private readonly TextBlock _pageTitle = new() { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Ink, FontSize = 10.5, FontWeight = FontWeights.SemiBold, MaxWidth = 76, IsHitTestVisible = false };
+    private readonly TextBlock _center = new() { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Ink, MaxWidth = 72, Opacity = 0, IsHitTestVisible = false };
     private readonly ScaleTransform _scale = new(0.9, 0.9, WheelGeometry.Size / 2, WheelGeometry.Size / 2);
     private IReadOnlyList<AdawatOperation> _operations = [];
     private IReadOnlyList<string> _files = [];
+    private Point? _lastPointer;
     private int? _hovered;
-    private bool _shown;
+    private bool _shown, _awaitingPointerMove;
+    private static readonly WheelMode[] Pages = [WheelMode.Convert, WheelMode.Tools, WheelMode.Actions];
 
     public WheelMode Mode { get; private set; }
 
@@ -120,7 +123,7 @@ public sealed class WheelWindow : Window
         var disc = new Ellipse
         {
             Width = (WheelGeometry.OuterRadius + 6.5) * 2, Height = (WheelGeometry.OuterRadius + 6.5) * 2,
-            Stroke = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)), StrokeThickness = 1,
+            Stroke = Theme.Border, StrokeThickness = 1,
             Fill = Theme.Disc, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
             Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 5, Direction = 270, Opacity = 0.18, Color = Color.FromRgb(0x26, 0x34, 0x38) },
         };
@@ -128,14 +131,18 @@ public sealed class WheelWindow : Window
         disc.OpacityMask = new DrawingBrush(new GeometryDrawing(Brushes.Black, null,
             new CombinedGeometry(GeometryCombineMode.Exclude, new EllipseGeometry(new Point(WheelGeometry.Size / 2, WheelGeometry.Size / 2), WheelGeometry.OuterRadius + 6.5, WheelGeometry.OuterRadius + 6.5), hole)))
         { Stretch = Stretch.None, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new Rect(WheelGeometry.Size / 2 - WheelGeometry.OuterRadius - 6.5, WheelGeometry.Size / 2 - WheelGeometry.OuterRadius - 6.5, (WheelGeometry.OuterRadius + 6.5) * 2, (WheelGeometry.OuterRadius + 6.5) * 2) };
+        var centerContent = new Grid();
+        centerContent.Children.Add(_pageTitle);
+        centerContent.Children.Add(_center);
         var centerPill = new Border
         {
-            Child = _center, Background = new SolidColorBrush(Color.FromArgb(0xEE, 0xFF, 0xFF, 0xFF)), CornerRadius = new CornerRadius(24),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0xB3, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
+            Child = centerContent, Background = Theme.HubSurface, CornerRadius = new CornerRadius(24),
+            BorderBrush = Theme.Border, BorderThickness = new Thickness(1),
             Padding = new Thickness(8, 6, 8, 6), MinHeight = 32, MinWidth = 70, IsHitTestVisible = false,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             Effect = new DropShadowEffect { BlurRadius = 6, ShadowDepth = 2, Direction = 270, Opacity = 0.1 },
         };
+        _pageTitle.VerticalAlignment = VerticalAlignment.Center;
         _center.VerticalAlignment = VerticalAlignment.Center;
         _root.Children.Add(disc);
         _root.Children.Add(_petals);
@@ -177,7 +184,21 @@ public sealed class WheelWindow : Window
         {
             _operations = Catalog.For(mode, _files);
         }
+        _lastPointer = PointFromScreen(screenPixels);
+        _awaitingPointerMove = true;
         _hovered = null;
+        Draw();
+        Sounds.Tick();
+    }
+
+    public void CyclePage(bool backwards)
+    {
+        if (!_shown) return;
+        var current = Array.IndexOf(Pages, Mode);
+        Mode = Pages[(current + (backwards ? Pages.Length - 1 : 1)) % Pages.Length];
+        _operations = _files.Count > 0 ? Catalog.For(Mode, _files) : [];
+        _hovered = null;
+        _awaitingPointerMove = true;
         Draw();
         Sounds.Tick();
     }
@@ -186,6 +207,8 @@ public sealed class WheelWindow : Window
     {
         if (!_shown) return;
         _shown = false;
+        _lastPointer = null;
+        _awaitingPointerMove = false;
         var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(120));
         fade.Completed += (_, _) => { if (!_shown) base.Hide(); };
         BeginAnimation(OpacityProperty, fade);
@@ -217,7 +240,11 @@ public sealed class WheelWindow : Window
             _hovered = null;
             Draw();
         }
-        var index = _operations.Count > 0 ? WheelGeometry.Index(e.GetPosition(_root), _operations.Count) : null;
+        var point = e.GetPosition(_root);
+        var moved = _lastPointer is { } last && (Math.Abs(point.X - last.X) > 0.5 || Math.Abs(point.Y - last.Y) > 0.5);
+        _lastPointer = point;
+        if (moved) _awaitingPointerMove = false;
+        var index = _operations.Count > 0 && (!_awaitingPointerMove || moved) ? WheelGeometry.Index(point, _operations.Count) : null;
         SetHovered(index);
         // Never "move": Explorer would delete the originals after the drop.
         e.Effects = index != null && e.AllowedEffects.HasFlag(DragDropEffects.Copy) ? DragDropEffects.Copy
@@ -244,7 +271,7 @@ public sealed class WheelWindow : Window
         if (index != null) Sounds.Tick();
     }
 
-    private void Draw()
+    private void Draw(bool animateCenter = true)
     {
         _petals.Children.Clear();
         var count = _operations.Count;
@@ -255,7 +282,7 @@ public sealed class WheelWindow : Window
             var petal = new System.Windows.Shapes.Path
             {
                 Data = WheelGeometry.Petal(index, count), Fill = hovered ? Theme.Accent : Theme.PetalFill,
-                Stroke = hovered ? new SolidColorBrush(Color.FromArgb(0x70, 0x3E, 0x2E, 0xAA)) : Theme.PetalStroke, StrokeThickness = 0.75,
+                Stroke = hovered ? Theme.PetalHoverStroke : Theme.PetalStroke, StrokeThickness = 0.75,
             };
             var group = new Canvas();
             group.Children.Add(petal);
@@ -280,10 +307,36 @@ public sealed class WheelWindow : Window
         }
         var current = _hovered is { } h && h < count ? _operations[h] : null;
         var isTool = current is { Badge: null };
-        _center.Text = current?.WheelLabel ?? (_files.Count > 0 && count == 0 ? L10n.Upper(L10n.T("NO OPTIONS")) : L10n.Upper(L10n.T(ModeTitle(Mode))));
+        var noOptions = _files.Count > 0 && count == 0;
+        _pageTitle.Text = L10n.Upper(L10n.T(ModeTitle(Mode)));
+        _center.Text = current?.WheelLabel ?? (noOptions ? L10n.Upper(L10n.T("NO OPTIONS")) : "");
         _center.FontFamily = Theme.Font;
         _center.FontSize = isTool || current == null ? 10 : 13;
         _center.FontWeight = isTool || current == null ? FontWeights.SemiBold : FontWeights.Medium;
+        Fade(_pageTitle, current == null && !noOptions ? 1 : 0, animateCenter);
+        Fade(_center, current != null || noOptions ? 1 : 0, animateCenter);
+    }
+
+    private static void Fade(UIElement element, double opacity, bool animate)
+    {
+        var from = element.Opacity;
+        element.BeginAnimation(UIElement.OpacityProperty, null);
+        element.Opacity = from;
+        if (!animate || Math.Abs(from - opacity) < 0.01)
+        {
+            element.Opacity = opacity;
+            return;
+        }
+        var animation = new DoubleAnimation(from, opacity, TimeSpan.FromMilliseconds(110))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+        };
+        animation.Completed += (_, _) =>
+        {
+            element.BeginAnimation(UIElement.OpacityProperty, null);
+            element.Opacity = opacity;
+        };
+        element.BeginAnimation(UIElement.OpacityProperty, animation);
     }
 
     /// <summary>The wheel's drawing for a given state, detached from any window, for snapshots and the welcome guide.</summary>
@@ -294,7 +347,7 @@ public sealed class WheelWindow : Window
         _operations = Catalog.For(mode, files);
         _hovered = hovered;
         _scale.ScaleX = _scale.ScaleY = 1;
-        Draw();
+        Draw(animateCenter: false);
         Content = null;
         return _root;
     }
@@ -303,7 +356,7 @@ public sealed class WheelWindow : Window
 
     private static FrameworkElement Label(AdawatOperation operation, bool hovered, int count)
     {
-        var color = hovered ? Brushes.White : Brushes.Black;
+        var color = hovered ? Theme.OnAccent : Theme.Ink;
         if (operation.Badge is { } badge)
         {
             return new TextBlock

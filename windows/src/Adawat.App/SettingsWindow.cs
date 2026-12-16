@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using Adawat.Core;
 using Microsoft.Win32;
+using ThemeMode = Adawat.Core.ThemeMode;
 
 namespace Adawat.App;
 
@@ -27,6 +28,12 @@ public static class SettingsWindow
         void Section(string title) { stack.Children.Add(UI.Text(title, 12, FontWeights.SemiBold, Theme.Muted).Pad(0, 6)); }
         void Save() => settings.Save();
         (ModifierKey, string)[] keys = [(ModifierKey.Shift, "Shift"), (ModifierKey.Ctrl, "Ctrl"), (ModifierKey.Alt, "Alt"), (ModifierKey.None, "None")];
+
+        Section("Appearance");
+        stack.Children.Add(UI.Row("Color theme", UI.Picker(
+            [(ThemeMode.System, "Follow system"), (ThemeMode.Light, "Light mode"), (ThemeMode.Dark, "Dark mode")],
+            settings.Theme, mode => { settings.Theme = mode; Save(); Theme.SetMode(mode); })));
+        stack.Children.Add(UI.Divider());
 
         Section("Shortcuts while dragging");
         stack.Children.Add(UI.Row("Convert wheel", UI.Picker(keys, settings.ConvertKey, k => { settings.ConvertKey = k; Save(); })));
@@ -80,6 +87,8 @@ public static class SettingsWindow
             settings.ConvertKey = defaults.ConvertKey; settings.ToolsKey = defaults.ToolsKey; settings.ActionsKey = defaults.ActionsKey;
             settings.OutputLocation = defaults.OutputLocation; settings.ShowResultsInFloat = defaults.ShowResultsInFloat; settings.PlaySounds = defaults.PlaySounds;
             settings.CompressPreset = defaults.CompressPreset; settings.VideoQuality = defaults.VideoQuality;
+            settings.Theme = defaults.Theme;
+            Theme.SetMode(settings.Theme);
             Save();
             window.Close();
             Present();

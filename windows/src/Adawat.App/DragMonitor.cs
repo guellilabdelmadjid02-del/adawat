@@ -14,10 +14,12 @@ public sealed class DragMonitor : IDisposable
     private IntPtr _hook;
     private readonly DispatcherTimer _timer;
     private Native.POINT _downAt;
-    private bool _buttonDown, _moved, _shiftWas, _ctrlWas, _altWas;
+    private bool _buttonDown, _moved, _shiftWas, _ctrlWas, _altWas, _tabWas;
 
     /// <summary>A modifier key went down while files were being dragged, with the pointer position in screen pixels.</summary>
     public event Action<ModifierKey, System.Windows.Point>? KeyDuringDrag;
+    /// <summary>Tab was pressed during a file drag; true cycles backward when Shift is held.</summary>
+    public event Action<bool>? PageSwitchDuringDrag;
     /// <summary>The left button came back up: the drag ended, dropped somewhere or cancelled.</summary>
     public event Action? DragEnded;
 
@@ -52,6 +54,7 @@ public sealed class DragMonitor : IDisposable
                     _shiftWas = Native.IsDown(Native.VK_SHIFT);
                     _ctrlWas = Native.IsDown(Native.VK_CONTROL);
                     _altWas = Native.IsDown(Native.VK_MENU);
+                    _tabWas = Native.IsDown(Native.VK_TAB);
                     _timer.Start();
                     break;
                 case Native.WM_MOUSEMOVE when _buttonDown && !_moved:
@@ -71,6 +74,7 @@ public sealed class DragMonitor : IDisposable
     {
         _buttonDown = false;
         _moved = false;
+        _tabWas = false;
         _timer.Stop();
         DragEnded?.Invoke();
     }
@@ -90,6 +94,7 @@ public sealed class DragMonitor : IDisposable
         Check(Native.VK_SHIFT, ref _shiftWas, ModifierKey.Shift);
         Check(Native.VK_CONTROL, ref _ctrlWas, ModifierKey.Ctrl);
         Check(Native.VK_MENU, ref _altWas, ModifierKey.Alt);
+        CheckTab();
     }
 
     private void Check(int key, ref bool was, ModifierKey modifier)
@@ -99,6 +104,14 @@ public sealed class DragMonitor : IDisposable
         if (down && !was && _moved && Native.ShellDragInProgress() && Native.GetCursorPos(out var point))
             KeyDuringDrag?.Invoke(modifier, new System.Windows.Point(point.X, point.Y));
         was = down;
+    }
+
+    private void CheckTab()
+    {
+        var down = Native.IsDown(Native.VK_TAB);
+        if (down && !_tabWas && _moved && Native.ShellDragInProgress())
+            PageSwitchDuringDrag?.Invoke(Native.IsDown(Native.VK_SHIFT));
+        _tabWas = down;
     }
 
     public void Dispose()

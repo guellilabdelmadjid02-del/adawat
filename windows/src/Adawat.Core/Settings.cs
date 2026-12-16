@@ -11,6 +11,8 @@ public enum VideoQuality { High, Balanced, Small }
 
 public enum ModifierKey { Shift, Ctrl, Alt, None }
 
+public enum ThemeMode { System, Light, Dark }
+
 /// <summary>Everything the user can change, saved as JSON in %APPDATA%\Adawat\settings.json (~/.config/Adawat on Linux).</summary>
 public sealed class Settings
 {
@@ -33,6 +35,7 @@ public sealed class Settings
     public int CompressImageMaxPixels { get; set; }
     public int CompressVideoMaxHeight { get; set; }
     public bool HasSeenWelcome { get; set; }
+    public ThemeMode Theme { get; set; } = ThemeMode.System;
     /// <summary>"ar" or "en". The first run follows Windows' display language.</summary>
     public string Language { get; set; } = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ar" ? "ar" : "en";
 

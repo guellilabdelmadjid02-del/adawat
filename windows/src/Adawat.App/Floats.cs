@@ -106,7 +106,7 @@ public sealed class FloatWindow : Window
         Content = new Border
         {
             Margin = new Thickness(12), CornerRadius = new CornerRadius(16), Child = layout,
-            Background = new SolidColorBrush(Color.FromArgb(0xF2, 0xFA, 0xFA, 0xFB)), BorderBrush = Theme.Hairline, BorderThickness = new Thickness(1),
+            Background = Theme.FloatingSurface, BorderBrush = Theme.Border, BorderThickness = new Thickness(1),
             Effect = new DropShadowEffect { BlurRadius = 24, ShadowDepth = 6, Direction = 270, Opacity = 0.2 },
         };
         AllowDrop = true;

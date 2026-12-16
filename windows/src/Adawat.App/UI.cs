@@ -9,10 +9,58 @@ using Adawat.Core;
 
 namespace Adawat.App;
 
-/// <summary>Small builders for the controls every window uses, styled like the Mac app: soft grey buttons, rows with the
-/// title at the start and the control at the end, segmented choices, and a violet accent.</summary>
+/// <summary>Small builders and shared styles for the controls every Windows window uses.</summary>
 public static class UI
 {
+    public static void InstallGlobalStyles(Application application)
+    {
+        var resources = application.Resources;
+        resources[typeof(TextBox)] = StyleFor(typeof(TextBox),
+            new Setter(Control.ForegroundProperty, Theme.Ink),
+            new Setter(Control.BackgroundProperty, Theme.InputSurface),
+            new Setter(Control.BorderBrushProperty, Theme.Border),
+            new Setter(Control.PaddingProperty, new Thickness(4)),
+            new Setter(TextBoxBase.CaretBrushProperty, Theme.Accent),
+            new Setter(TextBoxBase.SelectionBrushProperty, Theme.AccentSoft));
+        resources[typeof(ComboBox)] = StyleFor(typeof(ComboBox),
+            new Setter(Control.ForegroundProperty, Theme.Ink),
+            new Setter(Control.BackgroundProperty, Theme.InputSurface),
+            new Setter(Control.BorderBrushProperty, Theme.Border));
+        var comboBoxItemStyle = StyleFor(typeof(ComboBoxItem),
+            new Setter(Control.ForegroundProperty, Theme.Ink),
+            new Setter(Control.BackgroundProperty, Theme.InputSurface));
+        comboBoxItemStyle.Triggers.Add(new Trigger { Property = UIElement.IsMouseOverProperty, Value = true, Setters = { new Setter(Control.BackgroundProperty, Theme.ButtonHover) } });
+        comboBoxItemStyle.Triggers.Add(new Trigger { Property = Selector.IsSelectedProperty, Value = true, Setters = { new Setter(Control.BackgroundProperty, Theme.SelectedSurface) } });
+        resources[typeof(ComboBoxItem)] = comboBoxItemStyle;
+        resources[typeof(CheckBox)] = StyleFor(typeof(CheckBox),
+            new Setter(Control.ForegroundProperty, Theme.Ink));
+        resources[typeof(Slider)] = StyleFor(typeof(Slider),
+            new Setter(Control.ForegroundProperty, Theme.Accent),
+            new Setter(Control.BackgroundProperty, Theme.ButtonFill));
+        resources[typeof(ProgressBar)] = StyleFor(typeof(ProgressBar),
+            new Setter(Control.ForegroundProperty, Theme.Accent),
+            new Setter(Control.BackgroundProperty, Theme.ButtonFill));
+        resources[typeof(ContextMenu)] = StyleFor(typeof(ContextMenu),
+            new Setter(Control.ForegroundProperty, Theme.Ink),
+            new Setter(Control.BackgroundProperty, Theme.Surface),
+            new Setter(Control.BorderBrushProperty, Theme.Border),
+            new Setter(Control.BorderThicknessProperty, new Thickness(1)),
+            new Setter(Control.FontFamilyProperty, Theme.Font));
+        var menuItemStyle = StyleFor(typeof(MenuItem),
+            new Setter(Control.ForegroundProperty, Theme.Ink),
+            new Setter(Control.BackgroundProperty, Theme.Surface),
+            new Setter(Control.PaddingProperty, new Thickness(8, 5, 8, 5)));
+        menuItemStyle.Triggers.Add(new Trigger { Property = MenuItem.IsHighlightedProperty, Value = true, Setters = { new Setter(Control.BackgroundProperty, Theme.ButtonHover) } });
+        resources[typeof(MenuItem)] = menuItemStyle;
+        resources[typeof(ToolTip)] = StyleFor(typeof(ToolTip),
+            new Setter(Control.ForegroundProperty, Theme.Ink),
+            new Setter(Control.BackgroundProperty, Theme.Surface),
+            new Setter(Control.BorderBrushProperty, Theme.Border),
+            new Setter(Control.BorderThicknessProperty, new Thickness(1)),
+            new Setter(Control.PaddingProperty, new Thickness(8, 5, 8, 5)),
+            new Setter(Control.FontFamilyProperty, Theme.Font));
+    }
+
     public static TextBlock Text(string text, double size = 13, FontWeight? weight = null, Brush? color = null, bool wrap = false) => new()
     {
         Text = L10n.T(text), FontFamily = Theme.Font, FontSize = size, FontWeight = weight ?? FontWeights.Normal, Foreground = color ?? Theme.Ink,
@@ -30,8 +78,8 @@ public static class UI
     public static Button Button(string title, Action click, bool primary = false, string? icon = null)
     {
         var content = new StackPanel { Orientation = Orientation.Horizontal };
-        if (icon != null) { content.Children.Add(Icon(icon, 12, primary ? Brushes.White : Theme.Ink)); content.Children.Add(new Border { Width = 6 }); }
-        content.Children.Add(Text(title, 13, FontWeights.Medium, primary ? Brushes.White : Theme.Ink));
+        if (icon != null) { content.Children.Add(Icon(icon, 12, primary ? Theme.OnAccent : Theme.Ink)); content.Children.Add(new Border { Width = 6 }); }
+        content.Children.Add(Text(title, 13, FontWeights.Medium, primary ? Theme.OnAccent : Theme.Ink));
         var button = new Button { Content = content, Style = ButtonStyle(primary), Cursor = Cursors.Hand };
         button.Click += (_, _) => click();
         return button;
@@ -64,9 +112,9 @@ public static class UI
         border.AppendChild(presenter);
         template.VisualTree = border;
         var pressed = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
-        pressed.Setters.Add(new Setter(Border.BackgroundProperty, primary ? new SolidColorBrush(Color.FromRgb(0x48, 0x36, 0xC4)) : Theme.ButtonPressed, "Back"));
+        pressed.Setters.Add(new Setter(Border.BackgroundProperty, primary ? Theme.AccentPressed : Theme.ButtonPressed, "Back"));
         var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-        hover.Setters.Add(new Setter(Border.BackgroundProperty, primary ? new SolidColorBrush(Color.FromRgb(0x52, 0x3F, 0xD8)) : new SolidColorBrush(Color.FromArgb(0x1C, 0, 0, 0)), "Back"));
+        hover.Setters.Add(new Setter(Border.BackgroundProperty, primary ? Theme.AccentHover : Theme.ButtonHover, "Back"));
         var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
         disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.4));
         template.Triggers.Add(hover);
@@ -102,7 +150,7 @@ public static class UI
         {
             for (var i = 0; i < buttons.Count; i++)
             {
-                buttons[i].Background = i == index ? Brushes.White : Brushes.Transparent;
+                buttons[i].Background = i == index ? Theme.SelectedSurface : Brushes.Transparent;
                 buttons[i].Effect = i == index ? new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 3, ShadowDepth = 1, Direction = 270, Opacity = 0.15 } : null;
                 ((TextBlock)buttons[i].Child).FontWeight = i == index ? FontWeights.SemiBold : FontWeights.Normal;
             }
@@ -146,7 +194,8 @@ public static class UI
 
     public static ComboBox Picker<T>(IReadOnlyList<(T Value, string Title)> options, T selected, Action<T> changed)
     {
-        var box = new ComboBox { FontFamily = Theme.Font, FontSize = 12.5, MinWidth = 120, VerticalAlignment = VerticalAlignment.Center };
+        var box = new ComboBox { FontFamily = Theme.Font, FontSize = 12.5, MinWidth = 120, VerticalAlignment = VerticalAlignment.Center,
+                                 Foreground = Theme.Ink, Background = Theme.InputSurface, BorderBrush = Theme.Border };
         foreach (var option in options) box.Items.Add(L10n.T(option.Title));
         box.SelectedIndex = Math.Max(0, options.Select(o => o.Value).ToList().IndexOf(selected));
         box.SelectionChanged += (_, _) => { if (box.SelectedIndex >= 0) changed(options[box.SelectedIndex].Value); };
@@ -157,6 +206,13 @@ public static class UI
 
     public static T Pad<T>(this T element, double all) where T : FrameworkElement { element.Margin = new Thickness(all); return element; }
     public static T Pad<T>(this T element, double horizontal, double vertical) where T : FrameworkElement { element.Margin = new Thickness(horizontal, vertical, horizontal, vertical); return element; }
+
+    private static Style StyleFor(Type targetType, params Setter[] setters)
+    {
+        var style = new Style(targetType);
+        foreach (var setter in setters) style.Setters.Add(setter);
+        return style;
+    }
 }
 
 /// <summary>

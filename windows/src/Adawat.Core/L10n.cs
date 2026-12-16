@@ -13,6 +13,14 @@ namespace Adawat.Core;
 public static class L10n
 {
     private static readonly Dictionary<string, string> Strings = Load("strings.ar.json");
+    private static readonly Dictionary<string, string> AppStrings = new()
+    {
+        ["Appearance"] = "المظهر",
+        ["Color theme"] = "نمط الألوان",
+        ["Follow system"] = "حسب النظام",
+        ["Light mode"] = "فاتح",
+        ["Dark mode"] = "داكن",
+    };
     private static readonly List<(Regex Pattern, string Template)> Patterns = Load("patterns.ar.json")
         .Select(pair => (new Regex("^" + string.Join("(.+?)", Regex.Split(pair.Key, @"\{\d\}").Select(Regex.Escape)) + "$",
                                    RegexOptions.Singleline | RegexOptions.CultureInvariant), pair.Value))
@@ -31,6 +39,7 @@ public static class L10n
     {
         if (!IsArabic || string.IsNullOrEmpty(english)) return english;
         if (Strings.TryGetValue(english, out var exact)) return exact;
+        if (AppStrings.TryGetValue(english, out exact)) return exact;
         foreach (var suffix in new[] { "…", ":" })
         {
             if (english.EndsWith(suffix) && Strings.TryGetValue(english[..^1], out var bare)) return bare + suffix;

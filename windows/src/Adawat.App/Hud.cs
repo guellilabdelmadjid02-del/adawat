@@ -53,7 +53,7 @@ public sealed class Hud : Window
         Content = new Border
         {
             Margin = new Thickness(18), Padding = new Thickness(14, 9, 14, 9), CornerRadius = new CornerRadius(12),
-            Background = new SolidColorBrush(Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF)), BorderBrush = Theme.Hairline, BorderThickness = new Thickness(1),
+            Background = Theme.FloatingSurface, BorderBrush = Theme.Border, BorderThickness = new Thickness(1),
             Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 4, Direction = 270, Opacity = 0.16 }, Child = column,
         };
         _hideTimer.Tick += (_, _) => { _hideTimer.Stop(); Fade(); };
