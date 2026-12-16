@@ -132,7 +132,8 @@ public sealed class DragMonitor : IDisposable
                     return new IntPtr(1);
                 }
                 if (down && _tabCaptured) return new IntPtr(1);
-                if (down && _buttonDown && _moved && Native.ShellDragInProgress() && IsWheelOpen?.Invoke() == true)
+                // The visible wheel is authoritative; drag-state checks can lag behind its lifetime.
+                if (down && IsWheelOpen?.Invoke() == true)
                 {
                     _tabCaptured = true;
                     PageSwitchDuringDrag?.Invoke(Native.IsDown(Native.VK_SHIFT));
