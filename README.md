@@ -39,6 +39,25 @@ On Android, share any file to Adawat and the same wheel opens.
 | Linux | [`linux/src/Adawat.Linux`](linux/src/Adawat.Linux) | Avalonia desktop app using the shared Windows Core |
 | Android | [`android/app`](android/app) | Kotlin/Jetpack Compose sharing app |
 
+### Unified release assets
+
+The `v1.2.1` GitHub release already contains:
+
+- `Adawat-win-x64.exe`
+- `Adawat-win-x64.zip`
+- `adawat-cli.exe`
+- `Adawat-Android.apk`
+
+Runner-specific assets require their native build environment and are not attached here:
+
+| Asset | Required runner |
+| --- | --- |
+| `Adawat-Setup-x64.exe`, `Adawat-Setup-arm64.exe` | Windows runner with Inno Setup |
+| `Adawat.dmg` | macOS runner with Xcode |
+| `Adawat-x86_64.AppImage`, `Adawat-aarch64.AppImage` | Linux runner on x64/ARM64 |
+| `Adawat-linux-amd64.deb`, `Adawat-linux-arm64.deb` | Linux runner on x64/ARM64 |
+| `Adawat-linux-x86_64.rpm`, `Adawat-linux-aarch64.rpm` | Linux runner on x64/ARM64 |
+
 ### Windows previews
 
 <table>

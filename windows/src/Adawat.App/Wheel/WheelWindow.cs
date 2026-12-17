@@ -147,7 +147,7 @@ public sealed class WheelWindow : Window
         _disc = new Ellipse
         {
             Width = (WheelGeometry.OuterRadius + 6.5) * 2, Height = (WheelGeometry.OuterRadius + 6.5) * 2,
-            Stroke = Theme.RimBrush(Theme.IsDark), StrokeThickness = 1.25,
+            Stroke = Theme.RimBrush(Theme.IsDark), StrokeThickness = 1.0,
             Fill = Theme.GlassGradient(Theme.IsDark), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
             Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 6, Direction = 270, Opacity = Theme.IsDark ? 0.32 : 0.18, Color = Theme.IsDark ? Color.FromRgb(0x07, 0x09, 0x0E) : Color.FromRgb(0x62, 0x6B, 0x7A) },
         };
@@ -325,7 +325,7 @@ public sealed class WheelWindow : Window
             var petal = new System.Windows.Shapes.Path
             {
                 Data = WheelGeometry.Petal(index, count), Fill = hovered ? Theme.Accent : Theme.PetalFill,
-                Stroke = hovered ? Theme.PetalHoverStroke : Theme.PetalStroke, StrokeThickness = 0.75,
+                Stroke = hovered ? Theme.PetalHoverStroke : Theme.RimBrush(Theme.IsDark), StrokeThickness = hovered ? 1.25 : 1.0,
             };
             var group = new Canvas();
             group.Children.Add(petal);
