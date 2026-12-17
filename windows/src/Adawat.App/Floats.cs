@@ -108,7 +108,7 @@ public sealed class FloatWindow : Window
         {
             Margin = new Thickness(12), CornerRadius = new CornerRadius(16), Child = layout,
             Background = Theme.GlassGradient(Theme.IsDark), BorderBrush = Theme.RimBrush(Theme.IsDark), BorderThickness = new Thickness(1),
-            Effect = new DropShadowEffect { BlurRadius = 24, ShadowDepth = 6, Direction = 270, Opacity = 0.2 },
+            Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 4, Direction = 270, Opacity = 0.2 },
         };
         Content = _surface;
         Theme.ThemeChanged += OnThemeChanged;
@@ -132,7 +132,7 @@ public sealed class FloatWindow : Window
         {
             var handle = new WindowInteropHelper(this).Handle;
             Native.RoundCorners(handle);
-            Native.ApplyGlassBackdrop(handle, acrylic: true);
+            Native.ApplyGlassBackdrop(handle);
         };
         Closed += (_, _) =>
         {
@@ -146,6 +146,7 @@ public sealed class FloatWindow : Window
         if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
         Dispatcher.BeginInvoke(new Action(() =>
         {
+            Native.ApplyGlassBackdrop(new WindowInteropHelper(this).Handle);
             _surface.Background = Theme.GlassGradient(Theme.IsDark);
             _surface.BorderBrush = Theme.RimBrush(Theme.IsDark);
             _count.Foreground = Theme.Muted;

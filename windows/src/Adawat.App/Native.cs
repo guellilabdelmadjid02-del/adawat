@@ -105,41 +105,91 @@ internal static partial class Native
         public int SizeOfData;
     }
 
-    public static void ApplyGlassBackdrop(IntPtr window, bool acrylic = true)
+    [LibraryImport("user32.dll")]
+    private static partial IntPtr GetDC(IntPtr hwnd);
+    [LibraryImport("user32.dll")]
+    private static partial int ReleaseDC(IntPtr hwnd, IntPtr dc);
+    [LibraryImport("gdi32.dll")]
+    private static partial IntPtr CreateCompatibleDC(IntPtr dc);
+    [LibraryImport("gdi32.dll")]
+    private static partial int DeleteDC(IntPtr dc);
+    [LibraryImport("gdi32.dll")]
+    private static partial IntPtr CreateCompatibleBitmap(IntPtr dc, int width, int height);
+    [LibraryImport("gdi32.dll")]
+    private static partial IntPtr SelectObject(IntPtr dc, IntPtr obj);
+    [LibraryImport("gdi32.dll")]
+    private static partial int DeleteObject(IntPtr obj);
+    [LibraryImport("gdi32.dll")]
+    private static partial int SetStretchBltMode(IntPtr dc, int mode);
+    [LibraryImport("gdi32.dll")]
+    private static partial int StretchBlt(IntPtr dest, int x, int y, int width, int height,
+        IntPtr source, int left, int top, int sourceWidth, int sourceHeight, int operation);
+
+    // Native acrylic spills beyond the WPF circle. Sample only a low-resolution color field
+    // at open time, then let WPF blur and clip it independently of the labels.
+    public static System.Windows.Media.Imaging.BitmapSource? WheelBackdrop(int left, int top, int size)
     {
-        if (window == IntPtr.Zero) return;
-        var backdrop = acrylic ? DWMSBT_ACRYLIC : DWMSBT_MAINWINDOW;
-        if (DwmSetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int)) != 0)
+        const int samples = 48, halftone = 4, sourceCopy = 0x00CC0020;
+        var screen = GetDC(IntPtr.Zero);
+        if (screen == IntPtr.Zero) return null;
+        IntPtr memory = IntPtr.Zero, bitmap = IntPtr.Zero, previous = IntPtr.Zero;
+        try
         {
-            var policy = new AccentPolicy
-            {
-                AccentState = acrylic ? AccentState.ACCENT_ENABLE_ACRYLICBLURBEHIND : AccentState.ACCENT_ENABLE_BLURBEHIND,
-                AccentFlags = 2,
-                GradientColor = 0x55FFFFFF,
-                AnimationId = 0,
-            };
-            var size = Marshal.SizeOf<AccentPolicy>();
-            var ptr = Marshal.AllocHGlobal(size);
-            try
-            {
-                Marshal.StructureToPtr(policy, ptr, false);
-                var data = new WindowCompositionAttributeData
-                {
-                    Attribute = WindowCompositionAttribute.WCA_ACCENT_POLICY,
-                    Data = ptr,
-                    SizeOfData = size,
-                };
-                SetWindowCompositionAttribute(window, ref data);
-            }
-            finally
-            {
-                Marshal.DestroyStructure<AccentPolicy>(ptr);
-                Marshal.FreeHGlobal(ptr);
-            }
+            memory = CreateCompatibleDC(screen);
+            bitmap = CreateCompatibleBitmap(screen, samples, samples);
+            if (memory == IntPtr.Zero || bitmap == IntPtr.Zero) return null;
+            previous = SelectObject(memory, bitmap);
+            if (previous == IntPtr.Zero || SetStretchBltMode(memory, halftone) == 0) return null;
+            if (StretchBlt(memory, 0, 0, samples, samples, screen, left, top, size, size, sourceCopy) == 0)
+                return null;
+            SelectObject(memory, previous);
+            previous = IntPtr.Zero;
+            var sample = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(bitmap, IntPtr.Zero,
+                System.Windows.Int32Rect.Empty, System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
+            // GDI leaves the high byte undefined. Treat every sampled pixel as opaque.
+            return new System.Windows.Media.Imaging.FormatConvertedBitmap(sample,
+                System.Windows.Media.PixelFormats.Bgr32, null, 0);
+        }
+        finally
+        {
+            if (previous != IntPtr.Zero) SelectObject(memory, previous);
+            if (bitmap != IntPtr.Zero) DeleteObject(bitmap);
+            if (memory != IntPtr.Zero) DeleteDC(memory);
+            ReleaseDC(IntPtr.Zero, screen);
         }
     }
 
-    public const int DWMSBT_ACRYLIC = 3;
+    public static void ApplyGlassBackdrop(IntPtr window)
+    {
+        if (window == IntPtr.Zero) return;
+        var dark = Theme.IsDark ? 1 : 0;
+        DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+        var backdrop = DWMSBT_TRANSIENTWINDOW;
+        if (DwmSetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int)) != 0)
+            ApplyAccent(window);
+    }
+
+    private static unsafe void ApplyAccent(IntPtr window)
+    {
+        var policy = new AccentPolicy
+        {
+            AccentState = AccentState.ACCENT_ENABLE_ACRYLICBLURBEHIND,
+            AccentFlags = 2,
+            // Native accent colors use ABGR.
+            GradientColor = Theme.IsDark ? 0x56231B14 : 0x4CFBF6F0,
+        };
+        var data = new WindowCompositionAttributeData
+        {
+            Attribute = WindowCompositionAttribute.WCA_ACCENT_POLICY,
+            Data = (IntPtr)(&policy),
+            SizeOfData = sizeof(AccentPolicy),
+        };
+        if (!SetWindowCompositionAttribute(window, ref data))
+        {
+            policy.AccentState = AccentState.ACCENT_ENABLE_BLURBEHIND;
+            SetWindowCompositionAttribute(window, ref data);
+        }
+    }
 
     [LibraryImport("winmm.dll", EntryPoint = "PlaySoundW")]
     [return: MarshalAs(UnmanagedType.Bool)]

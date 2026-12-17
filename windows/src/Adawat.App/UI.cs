@@ -20,24 +20,14 @@ public static class UI
         InstallGlobalStyles(application);
         foreach (Window window in application.Windows)
         {
-            if (window is ToolWindow || window is Adawat.App.Wheel.WheelWindow)
+            if (window.AllowsTransparency)
                 window.Background = Brushes.Transparent;
             else
                 window.Background = Theme.Surface;
             window.Foreground = Theme.Ink;
-            window.FlowDirection = Theme.Direction;
+            if (window is not Wheel.WheelWindow) window.FlowDirection = Theme.Direction;
             window.FontFamily = Theme.Font;
             RefreshVisualTree(window, previousInk, previousMuted, application);
-            if (window is ToolWindow)
-            {
-                var handle = new WindowInteropHelper(window).Handle;
-                if (handle != IntPtr.Zero)
-                {
-                    var dark = Theme.IsDark ? 1 : 0;
-                    Native.DwmSetWindowAttribute(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
-                    Native.ApplyGlassBackdrop(handle, acrylic: true);
-                }
-            }
         }
     }
 
@@ -426,8 +416,8 @@ public static class UI
         var template = new ControlTemplate(typeof(Button));
         var border = new FrameworkElementFactory(typeof(Border), "Back");
         border.SetValue(Border.CornerRadiusProperty, new CornerRadius(round ? 13 : 7));
-        border.SetValue(Border.BackgroundProperty, primary ? Theme.Accent : Theme.GlassGradient(Theme.IsDark));
-        border.SetValue(Border.BorderBrushProperty, primary ? Brushes.Transparent : Theme.RimBrush(Theme.IsDark));
+        border.SetValue(Border.BackgroundProperty, primary ? Theme.Accent : Theme.ButtonFill);
+        border.SetValue(Border.BorderBrushProperty, primary ? Brushes.Transparent : Theme.Border);
         border.SetValue(Border.BorderThicknessProperty, primary ? new Thickness(0) : new Thickness(1));
         border.SetValue(Border.PaddingProperty, round ? new Thickness(0) : new Thickness(12, 4, 12, 4));
         border.SetValue(FrameworkElement.MinHeightProperty, 26.0);
@@ -641,8 +631,7 @@ public class ToolWindow : Window
         {
             var handle = new WindowInteropHelper(this).Handle;
             Native.RoundCorners(handle);
-            ApplyThemeToChrome(handle);
-            Native.ApplyGlassBackdrop(handle, acrylic: true);
+            Native.ApplyGlassBackdrop(handle);
         };
         _themeChanged = (_, _) =>
         {
@@ -654,8 +643,7 @@ public class ToolWindow : Window
                 _glassSurface.BorderBrush = Theme.RimBrush(Theme.IsDark);
                 FlowDirection = Theme.Direction;
                 FontFamily = Theme.Font;
-                ApplyThemeToChrome(new WindowInteropHelper(this).Handle);
-                Native.ApplyGlassBackdrop(new WindowInteropHelper(this).Handle, acrylic: true);
+                Native.ApplyGlassBackdrop(new WindowInteropHelper(this).Handle);
             }));
         };
         Theme.ThemeChanged += _themeChanged;
@@ -671,13 +659,6 @@ public class ToolWindow : Window
     public void Leading(params UIElement[] items) { foreach (var item in items) { if (item is FrameworkElement f) f.Margin = new Thickness(0, 0, 8, 0); _leading.Children.Add(item); } }
 
     public void Trailing(params UIElement[] items) { foreach (var item in items) { if (item is FrameworkElement f) f.Margin = new Thickness(8, 0, 0, 0); _trailing.Children.Add(item); } }
-
-    private static void ApplyThemeToChrome(IntPtr handle)
-    {
-        if (handle == IntPtr.Zero) return;
-        var dark = Theme.IsDark ? 1 : 0;
-        Native.DwmSetWindowAttribute(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
-    }
 
     /// <summary>Shows the window in front, as tool windows open from a drop while another app has focus.</summary>
     public void Present()

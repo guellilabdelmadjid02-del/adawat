@@ -13,7 +13,7 @@ namespace Adawat.App;
 /// or failed. Clicks pass through it, except while it offers Cancel for the work in progress.</summary>
 public sealed class Hud : Window
 {
-    public enum Style { Working, Success, Failure, Cancelled }
+    public new enum Style { Working, Success, Failure, Cancelled }
 
     public static Hud Shared { get; } = new();
 
@@ -55,7 +55,7 @@ public sealed class Hud : Window
         {
             Margin = new Thickness(18), Padding = new Thickness(14, 9, 14, 9), CornerRadius = new CornerRadius(12),
             Background = Theme.GlassGradient(Theme.IsDark), BorderBrush = Theme.RimBrush(Theme.IsDark), BorderThickness = new Thickness(1),
-            Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 4, Direction = 270, Opacity = 0.16 }, Child = column,
+            Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 3, Direction = 270, Opacity = 0.16 }, Child = column,
         };
         Content = _surface;
         Theme.ThemeChanged += OnThemeChanged;
@@ -64,7 +64,7 @@ public sealed class Hud : Window
         {
             _handle = new WindowInteropHelper(this).Handle;
             Native.MakeToolWindow(_handle, clickThrough: _onCancel == null);
-            Native.ApplyGlassBackdrop(_handle, acrylic: true);
+            Native.ApplyGlassBackdrop(_handle);
         };
         SizeChanged += (_, _) => Position();
     }
@@ -74,6 +74,7 @@ public sealed class Hud : Window
         if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
         Dispatcher.BeginInvoke(new Action(() =>
         {
+            Native.ApplyGlassBackdrop(new WindowInteropHelper(this).Handle);
             _surface.Background = Theme.GlassGradient(Theme.IsDark);
             _surface.BorderBrush = Theme.RimBrush(Theme.IsDark);
             _text.Foreground = Theme.Ink;

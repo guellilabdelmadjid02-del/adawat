@@ -25,7 +25,7 @@ public static class SettingsWindow
         var settings = Settings.Current;
         var window = new ToolWindow("Adawat Settings", 500);
         var stack = new StackPanel();
-        void Section(string title) { stack.Children.Add(UI.Text(title, 12, FontWeights.SemiBold, Theme.Muted).Pad(0, 6)); }
+        void Section(string title) { stack.Children.Add(UI.Text(title, 12, FontWeights.SemiBold, Theme.Ink).Pad(0, 6)); }
         Grid Row(string title, UIElement control)
         {
             var row = UI.Row(title, control, 34);
