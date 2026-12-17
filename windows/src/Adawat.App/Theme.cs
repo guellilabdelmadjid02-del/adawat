@@ -70,11 +70,34 @@ public static class Theme
     public static ThemeMode Mode { get; private set; } = ThemeMode.System;
     public static bool IsDark { get; private set; }
     public static event Action<ThemeMode, bool>? ThemeChanged;
+    public static event Action<double>? GlassOpacityChanged;
+    public static double GlassOpacity { get; private set; } = Settings.Current.GlassOpacity;
+
+    public static LinearGradientBrush GlassGradient(bool dark)
+    {
+        var top = dark ? Color.FromArgb((byte)(0xD8 * GlassOpacity), 0x23, 0x27, 0x31)
+                        : Color.FromArgb((byte)(0xDC * GlassOpacity), 0xFF, 0xFF, 0xFF);
+        var bottom = dark ? Color.FromArgb((byte)(0xE8 * GlassOpacity), 0x10, 0x12, 0x18)
+                          : Color.FromArgb((byte)(0xE8 * GlassOpacity), 0xF4, 0xF6, 0xF9);
+        var gradient = new LinearGradientBrush(top, bottom, new Point(0.5, 0), new Point(0.5, 1));
+        gradient.Freeze();
+        return gradient;
+    }
+
+    public static SolidColorBrush RimBrush(bool dark)
+    {
+        var rim = dark ? Color.FromArgb(0xA0, 0xE5, 0xEB, 0xFF)
+                       : Color.FromArgb(0xA0, 0xFF, 0xFF, 0xFF);
+        var brush = new SolidColorBrush(rim);
+        brush.Freeze();
+        return brush;
+    }
 
     public static FlowDirection Direction => Core.L10n.IsRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
 
     static Theme()
     {
+        GlassOpacity = Math.Clamp(Settings.Current.GlassOpacity, 0.55, 1.00);
         SetMode(Settings.Current.Theme);
         SystemEvents.UserPreferenceChanged += SystemPreferenceChanged;
     }
@@ -119,6 +142,19 @@ public static class Theme
             }
         }
         ThemeChanged?.Invoke(mode, IsDark);
+    }
+
+    public static void SetGlassOpacity(double opacity)
+    {
+        GlassOpacity = Math.Clamp(opacity, 0.55, 1.00);
+        var application = Application.Current;
+        if (application != null)
+        {
+            var dispatcher = application.Dispatcher;
+            if (!dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+                dispatcher.BeginInvoke(new Action(() => UI.RefreshTheme(application, _ink.Color, _muted.Color)));
+        }
+        GlassOpacityChanged?.Invoke(GlassOpacity);
     }
 
     private static bool UsesLightSystemTheme()

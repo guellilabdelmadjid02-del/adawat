@@ -24,6 +24,7 @@ public sealed class Tray : IDisposable
         _icon.TrayLeftMouseUp += (_, _) => _icon.ContextMenu!.IsOpen = true;
         _icon.ForceCreate(enablesEfficiencyMode: false);
         Theme.ThemeChanged += OnThemeChanged;
+        Theme.GlassOpacityChanged += OnGlassOpacityChanged;
     }
 
     public static string Key(ModifierKey key) => key switch { ModifierKey.Shift => "Shift", ModifierKey.Ctrl => "Ctrl", ModifierKey.Alt => "Alt", _ => "—" };
@@ -67,9 +68,16 @@ public sealed class Tray : IDisposable
         }));
     }
 
+    private void OnGlassOpacityChanged(double _)
+    {
+        if (Application.Current == null) return;
+        Application.Current.Dispatcher.BeginInvoke(new Action(() => _icon.ContextMenu = Menu()));
+    }
+
     public void Dispose()
     {
         Theme.ThemeChanged -= OnThemeChanged;
+        Theme.GlassOpacityChanged -= OnGlassOpacityChanged;
         _icon.Dispose();
     }
 }

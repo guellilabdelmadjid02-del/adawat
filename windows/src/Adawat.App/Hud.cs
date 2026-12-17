@@ -54,11 +54,13 @@ public sealed class Hud : Window
         _surface = new Border
         {
             Margin = new Thickness(18), Padding = new Thickness(14, 9, 14, 9), CornerRadius = new CornerRadius(12),
-            Background = Theme.FloatingSurface, BorderBrush = Theme.Border, BorderThickness = new Thickness(1),
+            Background = Theme.GlassGradient(Theme.IsDark), BorderBrush = Theme.RimBrush(Theme.IsDark), BorderThickness = new Thickness(1),
             Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 4, Direction = 270, Opacity = 0.16 }, Child = column,
         };
         Content = _surface;
         Theme.ThemeChanged += OnThemeChanged;
+        Theme.GlassOpacityChanged += OnGlassOpacityChanged;
+        Closed += (_, _) => Theme.GlassOpacityChanged -= OnGlassOpacityChanged;
         _hideTimer.Tick += (_, _) => { _hideTimer.Stop(); Fade(); };
         SourceInitialized += (_, _) =>
         {
@@ -73,14 +75,24 @@ public sealed class Hud : Window
         if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
         Dispatcher.BeginInvoke(new Action(() =>
         {
-            _surface.Background = Theme.FloatingSurface;
-            _surface.BorderBrush = Theme.Border;
+            _surface.Background = Theme.GlassGradient(Theme.IsDark);
+            _surface.BorderBrush = Theme.RimBrush(Theme.IsDark);
             _text.Foreground = Theme.Ink;
             _percent.Foreground = Theme.Muted;
             _bar.Foreground = Theme.Accent;
             _bar.Background = Theme.ButtonFill;
             FlowDirection = Theme.Direction;
             FontFamily = Theme.Font;
+        }));
+    }
+
+    private void OnGlassOpacityChanged(double _)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _surface.Background = Theme.GlassGradient(Theme.IsDark);
+            _surface.BorderBrush = Theme.RimBrush(Theme.IsDark);
         }));
     }
 

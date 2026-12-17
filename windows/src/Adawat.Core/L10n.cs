@@ -23,6 +23,8 @@ public static class L10n
         ["System"] = "النظام",
         ["Light"] = "فاتح",
         ["Dark"] = "داكن",
+        ["Glass opacity"] = "شفافية الزجاج",
+        ["Glass surface opacity"] = "شفافية الأسطح الزجاجية",
     };
     private static readonly List<(Regex Pattern, string Template)> Patterns = Load("patterns.ar.json")
         .Select(pair => (new Regex("^" + string.Join("(.+?)", Regex.Split(pair.Key, @"\{\d\}").Select(Regex.Escape)) + "$",

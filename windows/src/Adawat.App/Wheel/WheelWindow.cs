@@ -126,6 +126,18 @@ public sealed class WheelWindow : Window
         }));
     }
 
+    private void OnGlassOpacityChanged(double _)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _disc.Fill = Theme.GlassGradient(Theme.IsDark);
+            _disc.Stroke = Theme.RimBrush(Theme.IsDark);
+            _centerPill.Background = Theme.GlassGradient(Theme.IsDark);
+            _centerPill.BorderBrush = Theme.RimBrush(Theme.IsDark);
+        }));
+    }
+
     public WheelWindow()
     {
         WindowStyle = WindowStyle.None;
@@ -147,7 +159,7 @@ public sealed class WheelWindow : Window
         {
             Width = (WheelGeometry.OuterRadius + 6.5) * 2, Height = (WheelGeometry.OuterRadius + 6.5) * 2,
             Stroke = Theme.Border, StrokeThickness = 1,
-            Fill = Theme.Disc, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
+            Fill = Theme.GlassGradient(Theme.IsDark), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
             Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 5, Direction = 270, Opacity = 0.18, Color = Color.FromRgb(0x26, 0x34, 0x38) },
         };
         var hole = new EllipseGeometry(new Point(WheelGeometry.Size / 2, WheelGeometry.Size / 2), WheelGeometry.InnerRadius - 6, WheelGeometry.InnerRadius - 6);
@@ -160,7 +172,7 @@ public sealed class WheelWindow : Window
         _centerPill = new Border
         {
             Child = centerContent, Background = Theme.HubSurface, CornerRadius = new CornerRadius(24),
-            BorderBrush = Theme.Border, BorderThickness = new Thickness(1),
+            BorderBrush = Theme.RimBrush(Theme.IsDark), BorderThickness = new Thickness(1),
             Padding = new Thickness(4), MinHeight = 70, MinWidth = 96, IsHitTestVisible = false,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             Effect = new DropShadowEffect { BlurRadius = 6, ShadowDepth = 2, Direction = 270, Opacity = 0.1 },
@@ -184,7 +196,12 @@ public sealed class WheelWindow : Window
         Content = _root;
         SourceInitialized += (_, _) => Native.MakeToolWindow(new WindowInteropHelper(this).Handle);
         Theme.ThemeChanged += OnThemeChanged;
-        Closed += (_, _) => Theme.ThemeChanged -= OnThemeChanged;
+        Theme.GlassOpacityChanged += OnGlassOpacityChanged;
+        Closed += (_, _) =>
+        {
+            Theme.ThemeChanged -= OnThemeChanged;
+            Theme.GlassOpacityChanged -= OnGlassOpacityChanged;
+        };
     }
 
     /// <summary>Opens (or switches) the wheel for <paramref name="mode"/> centred on <paramref name="screenPixels"/>.</summary>
@@ -200,7 +217,10 @@ public sealed class WheelWindow : Window
             Place(screenPixels);
             base.Show();
             _shown = true;
-            BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(120)));
+            BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(160))
+            {
+                EasingFunction = new QuarticEase { EasingMode = EasingMode.EaseOut },
+            });
             var grow = new DoubleAnimation(0.9, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = new BackEase { Amplitude = 0.3, EasingMode = EasingMode.EaseOut } };
             _scale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
             _scale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
@@ -236,7 +256,10 @@ public sealed class WheelWindow : Window
         _shown = false;
         _lastPointer = null;
         _awaitingPointerMove = false;
-        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(120));
+        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(160))
+        {
+            EasingFunction = new QuarticEase { EasingMode = EasingMode.EaseIn },
+        };
         fade.Completed += (_, _) => { if (!_shown) base.Hide(); };
         BeginAnimation(OpacityProperty, fade);
     }
@@ -360,7 +383,7 @@ public sealed class WheelWindow : Window
             element.Opacity = opacity;
             return;
         }
-        var animation = new DoubleAnimation(from, opacity, TimeSpan.FromMilliseconds(110))
+        var animation = new DoubleAnimation(from, opacity, TimeSpan.FromMilliseconds(160))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
         };

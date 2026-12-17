@@ -39,6 +39,12 @@ public static class SettingsWindow
         stack.Children.Add(Row("Color theme", UI.Picker(
             [(ThemeMode.System, "System"), (ThemeMode.Light, "Light"), (ThemeMode.Dark, "Dark")],
             settings.Theme, mode => { settings.SetTheme(mode); Theme.SetMode(mode); })));
+        stack.Children.Add(Row("Glass opacity", UI.Slider(0.55, 1.00, settings.GlassOpacity,
+            opacity =>
+            {
+                settings.SetGlassOpacity(opacity);
+                Theme.SetGlassOpacity(opacity);
+            }, value => $"{(int)Math.Round(value * 100)}%", width: 210, step: 0.01)));
         stack.Children.Add(UI.Divider());
 
         Section("Shortcuts while dragging");
@@ -94,7 +100,9 @@ public static class SettingsWindow
             settings.OutputLocation = defaults.OutputLocation; settings.ShowResultsInFloat = defaults.ShowResultsInFloat; settings.PlaySounds = defaults.PlaySounds;
             settings.CompressPreset = defaults.CompressPreset; settings.VideoQuality = defaults.VideoQuality;
             settings.SetTheme(defaults.Theme);
+            settings.SetGlassOpacity(defaults.GlassOpacity);
             Theme.SetMode(settings.Theme);
+            Theme.SetGlassOpacity(settings.GlassOpacity);
             window.Close();
             Present();
         }));

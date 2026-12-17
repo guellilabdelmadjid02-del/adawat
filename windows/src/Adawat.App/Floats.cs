@@ -107,11 +107,12 @@ public sealed class FloatWindow : Window
         _surface = new Border
         {
             Margin = new Thickness(12), CornerRadius = new CornerRadius(16), Child = layout,
-            Background = Theme.FloatingSurface, BorderBrush = Theme.Border, BorderThickness = new Thickness(1),
+            Background = Theme.GlassGradient(Theme.IsDark), BorderBrush = Theme.RimBrush(Theme.IsDark), BorderThickness = new Thickness(1),
             Effect = new DropShadowEffect { BlurRadius = 24, ShadowDepth = 6, Direction = 270, Opacity = 0.2 },
         };
         Content = _surface;
         Theme.ThemeChanged += OnThemeChanged;
+        Theme.GlassOpacityChanged += OnGlassOpacityChanged;
         AllowDrop = true;
         DragOver += (_, e) =>
         {
@@ -129,7 +130,11 @@ public sealed class FloatWindow : Window
             if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control) { _selected.UnionWith(_files); Draw(); }
         };
         SourceInitialized += (_, _) => Native.RoundCorners(new WindowInteropHelper(this).Handle);
-        Closed += (_, _) => Theme.ThemeChanged -= OnThemeChanged;
+        Closed += (_, _) =>
+        {
+            Theme.ThemeChanged -= OnThemeChanged;
+            Theme.GlassOpacityChanged -= OnGlassOpacityChanged;
+        };
         Add(files);
     }
 
@@ -138,13 +143,23 @@ public sealed class FloatWindow : Window
         if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
         Dispatcher.BeginInvoke(new Action(() =>
         {
-            _surface.Background = Theme.FloatingSurface;
-            _surface.BorderBrush = Theme.Border;
+            _surface.Background = Theme.GlassGradient(Theme.IsDark);
+            _surface.BorderBrush = Theme.RimBrush(Theme.IsDark);
             _count.Foreground = Theme.Muted;
             _empty.Foreground = Theme.Muted;
             FlowDirection = Theme.Direction;
             FontFamily = Theme.Font;
             Draw();
+        }));
+    }
+
+    private void OnGlassOpacityChanged(double _)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _surface.Background = Theme.GlassGradient(Theme.IsDark);
+            _surface.BorderBrush = Theme.RimBrush(Theme.IsDark);
         }));
     }
 

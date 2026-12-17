@@ -556,6 +556,7 @@ public class ToolWindow : Window
     private readonly StackPanel _leading = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     private readonly StackPanel _trailing = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     private readonly Action<Adawat.Core.ThemeMode, bool> _themeChanged;
+    private readonly Action<double> _glassOpacityChanged;
 
     public ToolWindow(string title, double width)
     {
@@ -564,7 +565,7 @@ public class ToolWindow : Window
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = Theme.Surface;
+        Background = Theme.GlassGradient(Theme.IsDark);
         FontFamily = Theme.Font;
         FlowDirection = Theme.Direction;
         Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/Adawat.ico"));
@@ -607,17 +608,27 @@ public class ToolWindow : Window
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (!IsLoaded) return;
-                Background = Theme.Surface;
+                Background = Theme.GlassGradient(Theme.IsDark);
                 FlowDirection = Theme.Direction;
                 FontFamily = Theme.Font;
                 ApplyThemeToChrome(new WindowInteropHelper(this).Handle);
             }));
         };
         Theme.ThemeChanged += _themeChanged;
+        _glassOpacityChanged = _ =>
+        {
+            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (IsLoaded) Background = Theme.GlassGradient(Theme.IsDark);
+            }));
+        };
+        Theme.GlassOpacityChanged += _glassOpacityChanged;
         Closed += (_, _) =>
         {
             // ToolWindow instances are application-long surfaces and should not retain closed windows.
             Theme.ThemeChanged -= _themeChanged;
+            Theme.GlassOpacityChanged -= _glassOpacityChanged;
         };
     }
 
