@@ -83,6 +83,8 @@ public static class Theme
     {
         Mode = mode;
         IsDark = mode == ThemeMode.Dark || mode == ThemeMode.System && !UsesLightSystemTheme();
+        var oldInk = _ink.Color;
+        var oldMuted = _muted.Color;
 
         Set(ref _ink, IsDark ? Color.FromRgb(0xF1, 0xF2, 0xF6) : Color.FromRgb(0x28, 0x2B, 0x29));
         Set(ref _muted, IsDark ? Color.FromRgb(0xA3, 0xA7, 0xB4) : Color.FromRgb(0x75, 0x75, 0x75));
@@ -113,7 +115,7 @@ public static class Theme
             var dispatcher = application.Dispatcher;
             if (!dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
             {
-                dispatcher.BeginInvoke(new Action(() => UI.RefreshTheme(application)));
+                dispatcher.BeginInvoke(new Action(() => UI.RefreshTheme(application, oldInk, oldMuted)));
             }
         }
         ThemeChanged?.Invoke(mode, IsDark);

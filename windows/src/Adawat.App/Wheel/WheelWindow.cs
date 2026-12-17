@@ -105,6 +105,7 @@ public sealed class WheelWindow : Window
     private Point? _lastPointer;
     private int? _hovered;
     private bool _shown, _awaitingPointerMove;
+    private bool _titlePinned;
     private static readonly WheelMode[] Pages = [WheelMode.Convert, WheelMode.Tools, WheelMode.Actions];
 
     public WheelMode Mode { get; private set; }
@@ -129,6 +130,10 @@ public sealed class WheelWindow : Window
     {
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
+        Width = WheelGeometry.Size;
+        Height = WheelGeometry.Size;
+        SizeToContent = SizeToContent.Manual;
+        Clip = new EllipseGeometry(new Point(WheelGeometry.Size / 2, WheelGeometry.Size / 2), 126, 126);
         Background = Brushes.Transparent;
         ShowInTaskbar = false;
         ShowActivated = false;
@@ -179,6 +184,7 @@ public sealed class WheelWindow : Window
         Content = _root;
         SourceInitialized += (_, _) => Native.MakeToolWindow(new WindowInteropHelper(this).Handle);
         Theme.ThemeChanged += OnThemeChanged;
+        Closed += (_, _) => Theme.ThemeChanged -= OnThemeChanged;
     }
 
     /// <summary>Opens (or switches) the wheel for <paramref name="mode"/> centred on <paramref name="screenPixels"/>.</summary>
@@ -205,6 +211,7 @@ public sealed class WheelWindow : Window
         }
         _lastPointer = PointFromScreen(screenPixels);
         _awaitingPointerMove = true;
+        _titlePinned = true;
         _hovered = null;
         Draw();
         Sounds.Tick();
@@ -218,6 +225,7 @@ public sealed class WheelWindow : Window
         _operations = _files.Count > 0 ? Catalog.For(Mode, _files) : [];
         _hovered = null;
         _awaitingPointerMove = true;
+        _titlePinned = true;
         Draw();
         Sounds.Tick();
     }
@@ -256,14 +264,20 @@ public sealed class WheelWindow : Window
         {
             _files = files;
             _operations = Catalog.For(Mode, _files);
-            _hovered = null;
             Draw();
         }
         var point = e.GetPosition(_root);
         var moved = _lastPointer is { } last && (Math.Abs(point.X - last.X) > 0.5 || Math.Abs(point.Y - last.Y) > 0.5);
         _lastPointer = point;
-        if (moved) _awaitingPointerMove = false;
+        if (moved)
+        {
+            _awaitingPointerMove = false;
+        }
         var index = _operations.Count > 0 && (!_awaitingPointerMove || moved) ? WheelGeometry.Index(point, _operations.Count) : null;
+        if (moved && index != null)
+        {
+            _titlePinned = false;
+        }
         SetHovered(index);
         // Never "move": Explorer would delete the originals after the drop.
         e.Effects = index != null && e.AllowedEffects.HasFlag(DragDropEffects.Copy) ? DragDropEffects.Copy
@@ -332,7 +346,7 @@ public sealed class WheelWindow : Window
         _center.FontFamily = Theme.Font;
         _center.FontSize = isTool || current == null ? 10 : 13;
         _center.FontWeight = isTool || current == null ? FontWeights.SemiBold : FontWeights.Medium;
-        Fade(_pageTitle, current == null && !noOptions ? 1 : 0, animateCenter);
+        Fade(_pageTitle, _titlePinned && current == null && !noOptions ? 1 : 0, animateCenter);
         Fade(_center, current != null || noOptions ? 1 : 0, animateCenter);
     }
 

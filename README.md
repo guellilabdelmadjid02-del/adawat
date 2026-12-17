@@ -39,6 +39,16 @@ On Android, share any file to Adawat and the same wheel opens.
 | Linux | [`linux/src/Adawat.Linux`](linux/src/Adawat.Linux) | Avalonia desktop app using the shared Windows Core |
 | Android | [`android/app`](android/app) | Kotlin/Jetpack Compose sharing app |
 
+### Windows previews
+
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="docs/media/screens/win-settings-light.png" alt="Adawat Settings in Windows Light mode" width="280"><br><sub>Light mode</sub></td>
+    <td align="center" width="33%"><img src="docs/media/screens/win-settings-dark.png" alt="Adawat Settings in Windows Dark mode" width="280"><br><sub>Dark mode</sub></td>
+    <td align="center" width="33%"><img src="docs/media/screens/win-wheel-fixed.png" alt="Transparent Windows radial wheel" width="280"><br><sub>Transparent wheel</sub></td>
+  </tr>
+</table>
+
 <p align="center">
   <img src="docs/media/demo-en.gif" alt="Dragging a photo, pressing Shift, and dropping it on WEBP" width="760">
 </p>

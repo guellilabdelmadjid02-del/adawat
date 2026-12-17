@@ -13,7 +13,7 @@ namespace Adawat.App;
 /// <summary>Small builders and shared styles for the controls every Windows window uses.</summary>
 public static class UI
 {
-    public static void RefreshTheme(Application application)
+    public static void RefreshTheme(Application application, Color previousInk, Color previousMuted)
     {
         InstallGlobalStyles(application);
         foreach (Window window in application.Windows)
@@ -22,6 +22,7 @@ public static class UI
             window.Foreground = Theme.Ink;
             window.FlowDirection = Theme.Direction;
             window.FontFamily = Theme.Font;
+            RefreshVisualTree(window, previousInk, previousMuted);
             if (window is ToolWindow)
             {
                 var handle = new WindowInteropHelper(window).Handle;
@@ -31,6 +32,34 @@ public static class UI
                     Native.DwmSetWindowAttribute(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
                 }
             }
+        }
+    }
+
+    private static void RefreshVisualTree(DependencyObject root, Color previousInk, Color previousMuted)
+    {
+        if (root is TextBlock text)
+        {
+            if (text.Foreground is SolidColorBrush foreground)
+            {
+                if (foreground.Color == previousInk) text.Foreground = Theme.Ink;
+                else if (foreground.Color == previousMuted) text.Foreground = Theme.Muted;
+            }
+        }
+        if (root is Control control)
+        {
+            if (control.Foreground is SolidColorBrush foreground)
+            {
+                if (foreground.Color == previousInk) control.Foreground = Theme.Ink;
+                else if (foreground.Color == previousMuted) control.Foreground = Theme.Muted;
+            }
+            if (control is TextBox || control is ComboBox || control is CheckBox || control is MenuItem)
+            {
+                control.Foreground = Theme.Ink;
+            }
+        }
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            RefreshVisualTree(VisualTreeHelper.GetChild(root, index), previousInk, previousMuted);
         }
     }
 
