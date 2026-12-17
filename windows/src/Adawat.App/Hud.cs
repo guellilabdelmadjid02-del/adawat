@@ -66,6 +66,7 @@ public sealed class Hud : Window
         {
             _handle = new WindowInteropHelper(this).Handle;
             Native.MakeToolWindow(_handle, clickThrough: _onCancel == null);
+            Native.ApplyGlassBackdrop(_handle, acrylic: true);
         };
         SizeChanged += (_, _) => Position();
     }

@@ -67,6 +67,79 @@ internal static partial class Native
     public static partial int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
     public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2, DWMWA_USE_IMMERSIVE_DARK_MODE = 20, DWMWA_SYSTEMBACKDROP_TYPE = 38;
+    public const int DWMSBT_AUTO = 0, DWMSBT_NONE = 1, DWMSBT_MAINWINDOW = 2, DWMSBT_TRANSIENTWINDOW = 3, DWMSBT_TABBEDWINDOW = 4;
+
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowCompositionAttribute")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetWindowCompositionAttribute(IntPtr window, ref WindowCompositionAttributeData data);
+
+    public enum AccentState : int
+    {
+        ACCENT_DISABLED = 0,
+        ACCENT_ENABLE_GRADIENT = 1,
+        ACCENT_ENABLE_TRANSPARENTGRADIENT = 2,
+        ACCENT_ENABLE_BLURBEHIND = 3,
+        ACCENT_ENABLE_ACRYLICBLURBEHIND = 4,
+        ACCENT_INVALID_STATE = 5,
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct AccentPolicy
+    {
+        public AccentState AccentState;
+        public int AccentFlags;
+        public int GradientColor;
+        public int AnimationId;
+    }
+
+    public enum WindowCompositionAttribute : int
+    {
+        WCA_ACCENT_POLICY = 19,
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WindowCompositionAttributeData
+    {
+        public WindowCompositionAttribute Attribute;
+        public IntPtr Data;
+        public int SizeOfData;
+    }
+
+    public static void ApplyGlassBackdrop(IntPtr window, bool acrylic = true)
+    {
+        if (window == IntPtr.Zero) return;
+        var backdrop = acrylic ? DWMSBT_ACRYLIC : DWMSBT_MAINWINDOW;
+        if (DwmSetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int)) != 0)
+        {
+            var policy = new AccentPolicy
+            {
+                AccentState = acrylic ? AccentState.ACCENT_ENABLE_ACRYLICBLURBEHIND : AccentState.ACCENT_ENABLE_BLURBEHIND,
+                AccentFlags = 2,
+                GradientColor = 0x55FFFFFF,
+                AnimationId = 0,
+            };
+            var size = Marshal.SizeOf<AccentPolicy>();
+            var ptr = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.StructureToPtr(policy, ptr, false);
+                var data = new WindowCompositionAttributeData
+                {
+                    Attribute = WindowCompositionAttribute.WCA_ACCENT_POLICY,
+                    Data = ptr,
+                    SizeOfData = size,
+                };
+                SetWindowCompositionAttribute(window, ref data);
+            }
+            finally
+            {
+                Marshal.DestroyStructure<AccentPolicy>(ptr);
+                Marshal.FreeHGlobal(ptr);
+            }
+        }
+    }
+
+    public const int DWMSBT_ACRYLIC = 3;
 
     [LibraryImport("winmm.dll", EntryPoint = "PlaySoundW")]
     [return: MarshalAs(UnmanagedType.Bool)]

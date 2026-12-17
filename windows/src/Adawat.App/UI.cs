@@ -20,7 +20,10 @@ public static class UI
         InstallGlobalStyles(application);
         foreach (Window window in application.Windows)
         {
-            window.Background = Theme.Surface;
+            if (window is ToolWindow || window is Adawat.App.Wheel.WheelWindow)
+                window.Background = Brushes.Transparent;
+            else
+                window.Background = Theme.Surface;
             window.Foreground = Theme.Ink;
             window.FlowDirection = Theme.Direction;
             window.FontFamily = Theme.Font;
@@ -416,7 +419,7 @@ public static class UI
 
     private static readonly Dictionary<(bool, bool), Style> Styles = new();
 
-    private static Style ButtonStyle(bool primary, bool round = false)
+    public static Style ButtonStyle(bool primary, bool round = false)
     {
         if (Styles.TryGetValue((primary, round), out var cached)) return cached;
         var template = new ControlTemplate(typeof(Button));
@@ -556,6 +559,7 @@ public class ToolWindow : Window
     private readonly DockPanel _footer = new() { LastChildFill = false, Margin = new Thickness(16, 0, 16, 0), Height = 52 };
     private readonly StackPanel _leading = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     private readonly StackPanel _trailing = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Border _glassSurface;
     private readonly Action<Adawat.Core.ThemeMode, bool> _themeChanged;
     private readonly Action<double> _glassOpacityChanged;
 
@@ -563,19 +567,47 @@ public class ToolWindow : Window
     {
         Title = L10n.T(title);
         Width = width;
+        WindowStyle = WindowStyle.None;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = Theme.GlassGradient(Theme.IsDark);
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
         FontFamily = Theme.Font;
         FlowDirection = Theme.Direction;
         Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/Adawat.ico"));
         WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 44, ResizeBorderThickness = new Thickness(0), GlassFrameThickness = new Thickness(0, 0, 0, 1), UseAeroCaptionButtons = false });
         var header = new Grid { Height = 44 };
         header.Children.Add(new TextBlock { Text = Title, FontFamily = Theme.Font, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.Ink, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
-        var close = UI.IconButton("", Close, "Close", 24);
+        var close = new Button
+        {
+            Width = 26,
+            Height = 26,
+            Background = Brushes.Transparent,
+            BorderBrush = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Cursor = Cursors.Hand,
+            ToolTip = L10n.T("Close"),
+            Content = new TextBlock
+            {
+                Text = "×",
+                FontFamily = new FontFamily("Segoe UI"),
+                FontSize = 18,
+                FontWeight = FontWeights.Normal,
+                Foreground = Theme.Ink,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+        close.Click += (_, _) => Close();
         close.HorizontalAlignment = HorizontalAlignment.Left;
+        close.VerticalAlignment = VerticalAlignment.Center;
         close.Margin = new Thickness(12, 0, 0, 0);
+        close.Foreground = Theme.Ink;
+        close.Background = Brushes.Transparent;
+        close.BorderBrush = Brushes.Transparent;
+        close.BorderThickness = new Thickness(0);
+        Panel.SetZIndex(close, 100);
         WindowChrome.SetIsHitTestVisibleInChrome(close, true);
         header.Children.Add(close);
         DockPanel.SetDock(_leading, Dock.Left);
@@ -595,13 +627,22 @@ public class ToolWindow : Window
         stack.Children.Add(line2);
         _body.Margin = new Thickness(16);
         stack.Children.Add(_body);
-        Content = stack;
+        _glassSurface = new Border
+        {
+            Child = stack,
+            Background = Theme.GlassGradient(Theme.IsDark),
+            BorderBrush = Theme.RimBrush(Theme.IsDark),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+        };
+        Content = _glassSurface;
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
         SourceInitialized += (_, _) =>
         {
             var handle = new WindowInteropHelper(this).Handle;
             Native.RoundCorners(handle);
             ApplyThemeToChrome(handle);
+            Native.ApplyGlassBackdrop(handle, acrylic: true);
         };
         _themeChanged = (_, _) =>
         {
@@ -609,10 +650,12 @@ public class ToolWindow : Window
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (!IsLoaded) return;
-                Background = Theme.GlassGradient(Theme.IsDark);
+                _glassSurface.Background = Theme.GlassGradient(Theme.IsDark);
+                _glassSurface.BorderBrush = Theme.RimBrush(Theme.IsDark);
                 FlowDirection = Theme.Direction;
                 FontFamily = Theme.Font;
                 ApplyThemeToChrome(new WindowInteropHelper(this).Handle);
+                Native.ApplyGlassBackdrop(new WindowInteropHelper(this).Handle, acrylic: true);
             }));
         };
         Theme.ThemeChanged += _themeChanged;
@@ -621,7 +664,12 @@ public class ToolWindow : Window
             if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (IsLoaded) Background = Theme.GlassGradient(Theme.IsDark);
+                if (IsLoaded)
+                {
+                    _glassSurface.Background = Theme.GlassGradient(Theme.IsDark);
+                    _glassSurface.BorderBrush = Theme.RimBrush(Theme.IsDark);
+                    Native.ApplyGlassBackdrop(new WindowInteropHelper(this).Handle, acrylic: true);
+                }
             }));
         };
         Theme.GlassOpacityChanged += _glassOpacityChanged;

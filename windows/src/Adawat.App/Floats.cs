@@ -129,7 +129,12 @@ public sealed class FloatWindow : Window
             if (e.Key == Key.Delete) Remove(Targets());
             if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control) { _selected.UnionWith(_files); Draw(); }
         };
-        SourceInitialized += (_, _) => Native.RoundCorners(new WindowInteropHelper(this).Handle);
+        SourceInitialized += (_, _) =>
+        {
+            var handle = new WindowInteropHelper(this).Handle;
+            Native.RoundCorners(handle);
+            Native.ApplyGlassBackdrop(handle, acrylic: true);
+        };
         Closed += (_, _) =>
         {
             Theme.ThemeChanged -= OnThemeChanged;
