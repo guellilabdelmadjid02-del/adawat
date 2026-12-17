@@ -59,8 +59,6 @@ public sealed class Hud : Window
         };
         Content = _surface;
         Theme.ThemeChanged += OnThemeChanged;
-        Theme.GlassOpacityChanged += OnGlassOpacityChanged;
-        Closed += (_, _) => Theme.GlassOpacityChanged -= OnGlassOpacityChanged;
         _hideTimer.Tick += (_, _) => { _hideTimer.Stop(); Fade(); };
         SourceInitialized += (_, _) =>
         {
@@ -87,15 +85,6 @@ public sealed class Hud : Window
         }));
     }
 
-    private void OnGlassOpacityChanged(double _)
-    {
-        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
-        Dispatcher.BeginInvoke(new Action(() =>
-        {
-            _surface.Background = Theme.GlassGradient(Theme.IsDark);
-            _surface.BorderBrush = Theme.RimBrush(Theme.IsDark);
-        }));
-    }
 
     /// <summary><paramref name="cancel"/>, for work in progress, adds a Cancel button that calls it.</summary>
     public void ShowMessage(string text, Style style, Action? cancel = null)

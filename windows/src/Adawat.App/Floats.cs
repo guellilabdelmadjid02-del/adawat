@@ -112,7 +112,6 @@ public sealed class FloatWindow : Window
         };
         Content = _surface;
         Theme.ThemeChanged += OnThemeChanged;
-        Theme.GlassOpacityChanged += OnGlassOpacityChanged;
         AllowDrop = true;
         DragOver += (_, e) =>
         {
@@ -138,7 +137,6 @@ public sealed class FloatWindow : Window
         Closed += (_, _) =>
         {
             Theme.ThemeChanged -= OnThemeChanged;
-            Theme.GlassOpacityChanged -= OnGlassOpacityChanged;
         };
         Add(files);
     }
@@ -158,15 +156,6 @@ public sealed class FloatWindow : Window
         }));
     }
 
-    private void OnGlassOpacityChanged(double _)
-    {
-        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
-        Dispatcher.BeginInvoke(new Action(() =>
-        {
-            _surface.Background = Theme.GlassGradient(Theme.IsDark);
-            _surface.BorderBrush = Theme.RimBrush(Theme.IsDark);
-        }));
-    }
 
     public void Add(IEnumerable<string> files)
     {

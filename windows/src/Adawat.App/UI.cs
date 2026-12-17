@@ -35,6 +35,7 @@ public static class UI
                 {
                     var dark = Theme.IsDark ? 1 : 0;
                     Native.DwmSetWindowAttribute(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+                    Native.ApplyGlassBackdrop(handle, acrylic: true);
                 }
             }
         }
@@ -561,7 +562,6 @@ public class ToolWindow : Window
     private readonly StackPanel _trailing = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     private readonly Border _glassSurface;
     private readonly Action<Adawat.Core.ThemeMode, bool> _themeChanged;
-    private readonly Action<double> _glassOpacityChanged;
 
     public ToolWindow(string title, double width)
     {
@@ -659,25 +659,10 @@ public class ToolWindow : Window
             }));
         };
         Theme.ThemeChanged += _themeChanged;
-        _glassOpacityChanged = _ =>
-        {
-            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
-            Dispatcher.BeginInvoke(new Action(() =>
-            {
-                if (IsLoaded)
-                {
-                    _glassSurface.Background = Theme.GlassGradient(Theme.IsDark);
-                    _glassSurface.BorderBrush = Theme.RimBrush(Theme.IsDark);
-                    Native.ApplyGlassBackdrop(new WindowInteropHelper(this).Handle, acrylic: true);
-                }
-            }));
-        };
-        Theme.GlassOpacityChanged += _glassOpacityChanged;
         Closed += (_, _) =>
         {
             // ToolWindow instances are application-long surfaces and should not retain closed windows.
             Theme.ThemeChanged -= _themeChanged;
-            Theme.GlassOpacityChanged -= _glassOpacityChanged;
         };
     }
 

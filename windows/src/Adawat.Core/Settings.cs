@@ -36,17 +36,13 @@ public sealed class Settings
     public int CompressVideoMaxHeight { get; set; }
     public bool HasSeenWelcome { get; set; }
     public ThemeMode Theme { get; set; } = ThemeMode.System;
-    public double GlassOpacity { get; set; } = 0.86;
+    /// <summary>Deprecated legacy setting. Theme profiles now control opacity automatically.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? GlassOpacity { get; set; }
     /// <summary>Changes and immediately persists the application theme.</summary>
     public void SetTheme(ThemeMode mode)
     {
         Theme = mode;
-        Save();
-    }
-    /// <summary>Changes and immediately persists the glass surface opacity.</summary>
-    public void SetGlassOpacity(double opacity)
-    {
-        GlassOpacity = Math.Clamp(opacity, 0.55, 1.00);
         Save();
     }
     /// <summary>"ar" or "en". English is the default UI language for clear controls.</summary>

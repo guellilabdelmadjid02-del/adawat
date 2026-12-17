@@ -70,22 +70,21 @@ public static class Theme
     public static ThemeMode Mode { get; private set; } = ThemeMode.System;
     public static bool IsDark { get; private set; }
     public static event Action<ThemeMode, bool>? ThemeChanged;
-    public static event Action<double>? GlassOpacityChanged;
-    public static double GlassOpacity { get; private set; } = Settings.Current.GlassOpacity;
-
     public static LinearGradientBrush GlassGradient(bool dark)
     {
-        var top = dark ? Color.FromArgb((byte)(0xE0 * GlassOpacity), 0x42, 0x49, 0x58)
-                        : Color.FromArgb((byte)(0xF2 * GlassOpacity), 0xFF, 0xFF, 0xFF);
-        var middle = dark ? Color.FromArgb((byte)(0xD2 * GlassOpacity), 0x1D, 0x21, 0x2A)
-                          : Color.FromArgb((byte)(0xEC * GlassOpacity), 0xF7, 0xF9, 0xFC);
-        var bottom = dark ? Color.FromArgb((byte)(0xEC * GlassOpacity), 0x10, 0x12, 0x18)
-                          : Color.FromArgb((byte)(0xF2 * GlassOpacity), 0xE9, 0xED, 0xF3);
+        var top = dark ? Color.FromArgb(0xD8, 0x3A, 0x40, 0x4D)
+                        : Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF);
+        var middle = dark ? Color.FromArgb(0xC8, 0x22, 0x25, 0x2E)
+                          : Color.FromArgb(0xE8, 0xF7, 0xF9, 0xFC);
+        var bottom = dark ? Color.FromArgb(0xE0, 0x12, 0x14, 0x1A)
+                          : Color.FromArgb(0xED, 0xF0, 0xF4, 0xF8);
         var gradient = new LinearGradientBrush(top, bottom, new Point(0.5, 0), new Point(0.5, 1));
         gradient.GradientStops.Insert(1, new GradientStop(middle, 0.42));
         gradient.Freeze();
         return gradient;
     }
+
+    public static double GlassTintStrength => IsDark ? 0.82 : 0.72;
 
     public static SolidColorBrush RimBrush(bool dark)
     {
@@ -100,7 +99,6 @@ public static class Theme
 
     static Theme()
     {
-        GlassOpacity = Math.Clamp(Settings.Current.GlassOpacity, 0.55, 1.00);
         SetMode(Settings.Current.Theme);
         SystemEvents.UserPreferenceChanged += SystemPreferenceChanged;
     }
@@ -147,18 +145,6 @@ public static class Theme
         ThemeChanged?.Invoke(mode, IsDark);
     }
 
-    public static void SetGlassOpacity(double opacity)
-    {
-        GlassOpacity = Math.Clamp(opacity, 0.55, 1.00);
-        var application = Application.Current;
-        if (application != null)
-        {
-            var dispatcher = application.Dispatcher;
-            if (!dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
-                dispatcher.BeginInvoke(new Action(() => UI.RefreshTheme(application, _ink.Color, _muted.Color)));
-        }
-        GlassOpacityChanged?.Invoke(GlassOpacity);
-    }
 
     private static bool UsesLightSystemTheme()
     {

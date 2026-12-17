@@ -126,17 +126,6 @@ public sealed class WheelWindow : Window
         }));
     }
 
-    private void OnGlassOpacityChanged(double _)
-    {
-        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
-        Dispatcher.BeginInvoke(new Action(() =>
-        {
-            _disc.Fill = Theme.GlassGradient(Theme.IsDark);
-            _disc.Stroke = Theme.RimBrush(Theme.IsDark);
-            _centerPill.Background = Theme.GlassGradient(Theme.IsDark);
-            _centerPill.BorderBrush = Theme.RimBrush(Theme.IsDark);
-        }));
-    }
 
     public WheelWindow()
     {
@@ -160,7 +149,7 @@ public sealed class WheelWindow : Window
             Width = (WheelGeometry.OuterRadius + 6.5) * 2, Height = (WheelGeometry.OuterRadius + 6.5) * 2,
             Stroke = Theme.RimBrush(Theme.IsDark), StrokeThickness = 1.25,
             Fill = Theme.GlassGradient(Theme.IsDark), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
-            Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 5, Direction = 270, Opacity = 0.18, Color = Color.FromRgb(0x26, 0x34, 0x38) },
+            Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 6, Direction = 270, Opacity = Theme.IsDark ? 0.32 : 0.18, Color = Theme.IsDark ? Color.FromRgb(0x07, 0x09, 0x0E) : Color.FromRgb(0x62, 0x6B, 0x7A) },
         };
         var hole = new EllipseGeometry(new Point(WheelGeometry.Size / 2, WheelGeometry.Size / 2), WheelGeometry.InnerRadius - 6, WheelGeometry.InnerRadius - 6);
         _disc.OpacityMask = new DrawingBrush(new GeometryDrawing(Brushes.Black, null,
@@ -196,11 +185,9 @@ public sealed class WheelWindow : Window
         Content = _root;
         SourceInitialized += (_, _) => Native.MakeToolWindow(new WindowInteropHelper(this).Handle);
         Theme.ThemeChanged += OnThemeChanged;
-        Theme.GlassOpacityChanged += OnGlassOpacityChanged;
         Closed += (_, _) =>
         {
             Theme.ThemeChanged -= OnThemeChanged;
-            Theme.GlassOpacityChanged -= OnGlassOpacityChanged;
         };
     }
 
