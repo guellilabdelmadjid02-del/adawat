@@ -13,6 +13,27 @@ namespace Adawat.App;
 /// <summary>Small builders and shared styles for the controls every Windows window uses.</summary>
 public static class UI
 {
+    public static void RefreshTheme(Application application)
+    {
+        InstallGlobalStyles(application);
+        foreach (Window window in application.Windows)
+        {
+            window.Background = Theme.Surface;
+            window.Foreground = Theme.Ink;
+            window.FlowDirection = Theme.Direction;
+            window.FontFamily = Theme.Font;
+            if (window is ToolWindow)
+            {
+                var handle = new WindowInteropHelper(window).Handle;
+                if (handle != IntPtr.Zero)
+                {
+                    var dark = Theme.IsDark ? 1 : 0;
+                    Native.DwmSetWindowAttribute(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+                }
+            }
+        }
+    }
+
     public static void InstallGlobalStyles(Application application)
     {
         var resources = application.Resources;

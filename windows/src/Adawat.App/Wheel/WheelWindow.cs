@@ -97,6 +97,8 @@ public sealed class WheelWindow : Window
     private readonly Canvas _petals = new() { Width = WheelGeometry.Size, Height = WheelGeometry.Size, IsHitTestVisible = false };
     private readonly TextBlock _pageTitle = new() { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Ink, FontSize = 10.5, FontWeight = FontWeights.SemiBold, MaxWidth = 84, IsHitTestVisible = false };
     private readonly TextBlock _center = new() { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Ink, MaxWidth = 72, Opacity = 0, IsHitTestVisible = false };
+    private readonly Ellipse _disc;
+    private readonly Border _centerPill;
     private readonly ScaleTransform _scale = new(0.9, 0.9, WheelGeometry.Size / 2, WheelGeometry.Size / 2);
     private IReadOnlyList<AdawatOperation> _operations = [];
     private IReadOnlyList<string> _files = [];
@@ -106,6 +108,22 @@ public sealed class WheelWindow : Window
     private static readonly WheelMode[] Pages = [WheelMode.Convert, WheelMode.Tools, WheelMode.Actions];
 
     public WheelMode Mode { get; private set; }
+
+    private void OnThemeChanged(Adawat.Core.ThemeMode _, bool __)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _pageTitle.Foreground = Theme.Ink;
+            _center.Foreground = Theme.Ink;
+            _disc.Stroke = Theme.Border;
+            _disc.Fill = Theme.Disc;
+            _centerPill.Background = Theme.HubSurface;
+            _centerPill.BorderBrush = Theme.Border;
+            FlowDirection = Theme.Direction;
+            Draw();
+        }));
+    }
 
     public WheelWindow()
     {
@@ -120,7 +138,7 @@ public sealed class WheelWindow : Window
         // Petals sit by angle; mirroring would swap them with their drop zones.
         FlowDirection = FlowDirection.LeftToRight;
 
-        var disc = new Ellipse
+        _disc = new Ellipse
         {
             Width = (WheelGeometry.OuterRadius + 6.5) * 2, Height = (WheelGeometry.OuterRadius + 6.5) * 2,
             Stroke = Theme.Border, StrokeThickness = 1,
@@ -128,13 +146,13 @@ public sealed class WheelWindow : Window
             Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 5, Direction = 270, Opacity = 0.18, Color = Color.FromRgb(0x26, 0x34, 0x38) },
         };
         var hole = new EllipseGeometry(new Point(WheelGeometry.Size / 2, WheelGeometry.Size / 2), WheelGeometry.InnerRadius - 6, WheelGeometry.InnerRadius - 6);
-        disc.OpacityMask = new DrawingBrush(new GeometryDrawing(Brushes.Black, null,
+        _disc.OpacityMask = new DrawingBrush(new GeometryDrawing(Brushes.Black, null,
             new CombinedGeometry(GeometryCombineMode.Exclude, new EllipseGeometry(new Point(WheelGeometry.Size / 2, WheelGeometry.Size / 2), WheelGeometry.OuterRadius + 6.5, WheelGeometry.OuterRadius + 6.5), hole)))
         { Stretch = Stretch.None, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new Rect(WheelGeometry.Size / 2 - WheelGeometry.OuterRadius - 6.5, WheelGeometry.Size / 2 - WheelGeometry.OuterRadius - 6.5, (WheelGeometry.OuterRadius + 6.5) * 2, (WheelGeometry.OuterRadius + 6.5) * 2) };
         var centerContent = new Grid { Width = 88, Height = 62 };
         centerContent.Children.Add(_pageTitle);
         centerContent.Children.Add(_center);
-        var centerPill = new Border
+        _centerPill = new Border
         {
             Child = centerContent, Background = Theme.HubSurface, CornerRadius = new CornerRadius(24),
             BorderBrush = Theme.Border, BorderThickness = new Thickness(1),
@@ -144,9 +162,9 @@ public sealed class WheelWindow : Window
         };
         _pageTitle.VerticalAlignment = VerticalAlignment.Top;
         _center.VerticalAlignment = VerticalAlignment.Center;
-        _root.Children.Add(disc);
+        _root.Children.Add(_disc);
         _root.Children.Add(_petals);
-        _root.Children.Add(centerPill);
+        _root.Children.Add(_centerPill);
         _root.RenderTransform = _scale;
         _root.AllowDrop = true;
         _root.DragEnter += (_, e) => OnDrag(e, entering: true);
@@ -160,6 +178,7 @@ public sealed class WheelWindow : Window
         _root.Drop += OnDrop;
         Content = _root;
         SourceInitialized += (_, _) => Native.MakeToolWindow(new WindowInteropHelper(this).Handle);
+        Theme.ThemeChanged += OnThemeChanged;
     }
 
     /// <summary>Opens (or switches) the wheel for <paramref name="mode"/> centred on <paramref name="screenPixels"/>.</summary>

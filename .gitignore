@@ -11,3 +11,12 @@ obj/
 
 # Linux build output
 linux/build/
+
+# Generated build, package and temporary output
+**/bin/
+**/obj/
+**/publish/
+*.tmp
+*.log
+Thumbs.db
+Desktop.ini

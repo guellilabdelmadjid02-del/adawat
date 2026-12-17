@@ -29,6 +29,16 @@ press a key, and a wheel of choices opens right under the pointer. Drop the file
 format, a smaller size, an edited copy. No upload, no account, no limits. Everything happens on your computer.
 On Android, share any file to Adawat and the same wheel opens.
 
+## Platform overview
+
+| Platform | Source | Runtime target |
+| --- | --- | --- |
+| Windows | [`windows/src/Adawat.App`](windows/src/Adawat.App) | WPF tray app, wheel, settings and Float windows |
+| Windows CLI | [`windows/src/Adawat.Cli`](windows/src/Adawat.Cli) | Shared Core command-line operations |
+| macOS | [`Sources/`](Sources) | Swift menu-bar app |
+| Linux | [`linux/src/Adawat.Linux`](linux/src/Adawat.Linux) | Avalonia desktop app using the shared Windows Core |
+| Android | [`android/app`](android/app) | Kotlin/Jetpack Compose sharing app |
+
 <p align="center">
   <img src="docs/media/demo-en.gif" alt="Dragging a photo, pressing Shift, and dropping it on WEBP" width="760">
 </p>
@@ -80,6 +90,14 @@ Requires macOS 14 Sonoma or later on Apple silicon.
 source, and the SHA-256 of each installer is listed in the release notes.
 
 Requires Windows 10 (version 1809) or Windows 11, 64-bit. Remove it any time from **Settings → Apps**.
+
+#### Windows theme and wheel controls
+
+- Open **Settings** from the tray icon and choose **Dark**, **Light**, or **System** under **Appearance**.
+- Theme choice is saved immediately and applies to open Settings, dialogs, the tray menu, wheel, HUD, floats, and welcome surfaces.
+- While a wheel is open during a file drag, press <kbd>Tab</kbd> for the next page and <kbd>Shift</kbd>+<kbd>Tab</kbd> for the previous page.
+- Media operations use FFmpeg. Install it with `winget install ffmpeg`, or install [FFmpeg](https://ffmpeg.org/download.html) and add `ffmpeg.exe` to `PATH`.
+- Adawat detects the Windows theme for **System** mode and follows later Windows theme changes while it is running.
 
 <p align="center">
   <img src="docs/media/screens/win-wheel-tools.png" alt="The Tools wheel for a PDF in File Explorer on Windows 11" width="760"><br>
@@ -352,5 +370,3 @@ Adawat is made by **Motalim**. Tutorials, new tools and behind-the-scenes videos
 what comes next. Also by [by-wow.com](https://by-wow.com).
 
 Ideas, bugs or translations? [Open an issue](https://github.com/motalim-ai/adawat/issues).
-#   A d a w a t _ c o s t o m  
- 

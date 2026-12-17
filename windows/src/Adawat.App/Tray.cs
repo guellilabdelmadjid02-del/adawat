@@ -23,6 +23,7 @@ public sealed class Tray : IDisposable
         };
         _icon.TrayLeftMouseUp += (_, _) => _icon.ContextMenu!.IsOpen = true;
         _icon.ForceCreate(enablesEfficiencyMode: false);
+        Theme.ThemeChanged += OnThemeChanged;
     }
 
     public static string Key(ModifierKey key) => key switch { ModifierKey.Shift => "Shift", ModifierKey.Ctrl => "Ctrl", ModifierKey.Alt => "Alt", _ => "—" };
@@ -57,5 +58,18 @@ public sealed class Tray : IDisposable
         return menu;
     }
 
-    public void Dispose() => _icon.Dispose();
+    private void OnThemeChanged(Adawat.Core.ThemeMode _, bool __)
+    {
+        if (Application.Current == null) return;
+        Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _icon.ContextMenu = Menu();
+        }));
+    }
+
+    public void Dispose()
+    {
+        Theme.ThemeChanged -= OnThemeChanged;
+        _icon.Dispose();
+    }
 }

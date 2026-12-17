@@ -23,6 +23,7 @@ public sealed class Hud : Window
     private readonly ProgressBar _bar = new() { Height = 4, Minimum = 0, Maximum = 1, Foreground = Theme.Accent, Background = Theme.ButtonFill, BorderThickness = new Thickness(0), Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
     private readonly DispatcherTimer _hideTimer = new() { Interval = TimeSpan.FromSeconds(2.6) };
     private readonly Button _cancel;
+    private readonly Border _surface;
     private Action? _onCancel;
     private IntPtr _handle;
     private Style _style;
@@ -50,12 +51,14 @@ public sealed class Hud : Window
         var column = new StackPanel();
         column.Children.Add(row);
         column.Children.Add(_bar);
-        Content = new Border
+        _surface = new Border
         {
             Margin = new Thickness(18), Padding = new Thickness(14, 9, 14, 9), CornerRadius = new CornerRadius(12),
             Background = Theme.FloatingSurface, BorderBrush = Theme.Border, BorderThickness = new Thickness(1),
             Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 4, Direction = 270, Opacity = 0.16 }, Child = column,
         };
+        Content = _surface;
+        Theme.ThemeChanged += OnThemeChanged;
         _hideTimer.Tick += (_, _) => { _hideTimer.Stop(); Fade(); };
         SourceInitialized += (_, _) =>
         {
@@ -63,6 +66,22 @@ public sealed class Hud : Window
             Native.MakeToolWindow(_handle, clickThrough: _onCancel == null);
         };
         SizeChanged += (_, _) => Position();
+    }
+
+    private void OnThemeChanged(Adawat.Core.ThemeMode _, bool __)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _surface.Background = Theme.FloatingSurface;
+            _surface.BorderBrush = Theme.Border;
+            _text.Foreground = Theme.Ink;
+            _percent.Foreground = Theme.Muted;
+            _bar.Foreground = Theme.Accent;
+            _bar.Background = Theme.ButtonFill;
+            FlowDirection = Theme.Direction;
+            FontFamily = Theme.Font;
+        }));
     }
 
     /// <summary><paramref name="cancel"/>, for work in progress, adds a Cancel button that calls it.</summary>

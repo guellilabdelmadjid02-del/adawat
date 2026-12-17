@@ -53,6 +53,7 @@ public sealed class FloatWindow : Window
     private string? _pressed;
     private bool _docked;
     private Rect _undocked;
+    private readonly Border _surface;
 
     public FloatWindow(IReadOnlyList<string> files)
     {
@@ -103,12 +104,14 @@ public sealed class FloatWindow : Window
         DockPanel.SetDock(header, Dock.Top);
         layout.Children.Add(header);
         layout.Children.Add(body);
-        Content = new Border
+        _surface = new Border
         {
             Margin = new Thickness(12), CornerRadius = new CornerRadius(16), Child = layout,
             Background = Theme.FloatingSurface, BorderBrush = Theme.Border, BorderThickness = new Thickness(1),
             Effect = new DropShadowEffect { BlurRadius = 24, ShadowDepth = 6, Direction = 270, Opacity = 0.2 },
         };
+        Content = _surface;
+        Theme.ThemeChanged += OnThemeChanged;
         AllowDrop = true;
         DragOver += (_, e) =>
         {
@@ -126,7 +129,23 @@ public sealed class FloatWindow : Window
             if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control) { _selected.UnionWith(_files); Draw(); }
         };
         SourceInitialized += (_, _) => Native.RoundCorners(new WindowInteropHelper(this).Handle);
+        Closed += (_, _) => Theme.ThemeChanged -= OnThemeChanged;
         Add(files);
+    }
+
+    private void OnThemeChanged(Adawat.Core.ThemeMode _, bool __)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _surface.Background = Theme.FloatingSurface;
+            _surface.BorderBrush = Theme.Border;
+            _count.Foreground = Theme.Muted;
+            _empty.Foreground = Theme.Muted;
+            FlowDirection = Theme.Direction;
+            FontFamily = Theme.Font;
+            Draw();
+        }));
     }
 
     public void Add(IEnumerable<string> files)

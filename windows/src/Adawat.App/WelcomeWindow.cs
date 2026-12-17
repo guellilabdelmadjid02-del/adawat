@@ -67,6 +67,9 @@ public static class WelcomeWindow
         var footer = new DockPanel { LastChildFill = false };
         window.Trailing(next);
         window.Leading(dots);
+        Action<Adawat.Core.ThemeMode, bool> themeChanged = (_, _) => Show();
+        Theme.ThemeChanged += themeChanged;
+        window.Closed += (_, _) => Theme.ThemeChanged -= themeChanged;
         Show();
         return window;
     }
