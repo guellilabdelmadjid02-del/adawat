@@ -101,10 +101,10 @@ public static class Theme
         Set(ref _accentSoft, Color.FromArgb(IsDark ? (byte)0x45 : (byte)0x26, AccentColor.R, AccentColor.G, AccentColor.B));
         Set(ref _accentHover, IsDark ? Color.FromRgb(0x75, 0x68, 0xF0) : Color.FromRgb(0x52, 0x3F, 0xD8));
         Set(ref _accentPressed, Color.FromRgb(0x48, 0x36, 0xC4));
-        Set(ref _buttonFill, IsDark ? Color.FromRgb(0x20, 0x23, 0x2D) : Color.FromArgb(0x14, 0, 0, 0));
-        Set(ref _buttonHover, IsDark ? Color.FromRgb(0x2B, 0x30, 0x3B) : Color.FromArgb(0x1C, 0, 0, 0));
-        Set(ref _buttonPressed, IsDark ? Color.FromRgb(0x36, 0x3B, 0x4A) : Color.FromArgb(0x24, 0, 0, 0));
-        Set(ref _selectedSurface, IsDark ? Color.FromRgb(0x27, 0x2B, 0x36) : Colors.White);
+        Set(ref _buttonFill, IsDark ? Color.FromRgb(0x20, 0x23, 0x2D) : Color.FromRgb(0xF1, 0xF3, 0xF7));
+        Set(ref _buttonHover, IsDark ? Color.FromRgb(0x2B, 0x30, 0x3B) : Color.FromRgb(0xE6, 0xE9, 0xEF));
+        Set(ref _buttonPressed, IsDark ? Color.FromRgb(0x36, 0x3B, 0x4A) : Color.FromRgb(0xDA, 0xDE, 0xE6));
+        Set(ref _selectedSurface, IsDark ? Color.FromRgb(0x27, 0x2B, 0x36) : Color.FromRgb(0xE2, 0xE5, 0xEA));
         Set(ref _petalFill, IsDark ? Color.FromArgb(0xF5, 0x16, 0x18, 0x1F) : Color.FromArgb(0xF0, 0xF8, 0xF9, 0xFA));
         Set(ref _petalStroke, IsDark ? Color.FromArgb(0x80, 0x58, 0x61, 0x72) : Color.FromArgb(0x38, 0x5D, 0x66, 0x66));
         Set(ref _petalHoverStroke, IsDark ? Color.FromArgb(0xB0, 0x75, 0x68, 0xF0) : Color.FromArgb(0x70, 0x3E, 0x2E, 0xAA));

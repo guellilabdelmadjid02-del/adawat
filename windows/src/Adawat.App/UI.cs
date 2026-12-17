@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -15,6 +16,7 @@ public static class UI
 {
     public static void RefreshTheme(Application application, Color previousInk, Color previousMuted)
     {
+        Styles.Clear();
         InstallGlobalStyles(application);
         foreach (Window window in application.Windows)
         {
@@ -22,7 +24,7 @@ public static class UI
             window.Foreground = Theme.Ink;
             window.FlowDirection = Theme.Direction;
             window.FontFamily = Theme.Font;
-            RefreshVisualTree(window, previousInk, previousMuted);
+            RefreshVisualTree(window, previousInk, previousMuted, application);
             if (window is ToolWindow)
             {
                 var handle = new WindowInteropHelper(window).Handle;
@@ -35,14 +37,16 @@ public static class UI
         }
     }
 
-    private static void RefreshVisualTree(DependencyObject root, Color previousInk, Color previousMuted)
+    private static void RefreshVisualTree(DependencyObject root, Color previousInk, Color previousMuted, Application application)
     {
-        if (root is TextBlock text)
+        if (root is Border border && border.Tag is Action refreshBorder)
+            refreshBorder();
+        if (root is TextBlock rootText)
         {
-            if (text.Foreground is SolidColorBrush foreground)
+            if (rootText.Foreground is SolidColorBrush foreground)
             {
-                if (foreground.Color == previousInk) text.Foreground = Theme.Ink;
-                else if (foreground.Color == previousMuted) text.Foreground = Theme.Muted;
+                if (foreground.Color == previousInk) rootText.Foreground = Theme.Ink;
+                else if (foreground.Color == previousMuted) rootText.Foreground = Theme.Muted;
             }
         }
         if (root is Control control)
@@ -55,12 +59,35 @@ public static class UI
             if (control is TextBox || control is ComboBox || control is CheckBox || control is MenuItem)
             {
                 control.Foreground = Theme.Ink;
+                if (control is ComboBox combo)
+                {
+                    combo.Style = application.Resources[typeof(ComboBox)] as Style ?? combo.Style;
+                    combo.Background = Theme.InputSurface;
+                    combo.BorderBrush = Theme.Border;
+                    combo.Foreground = Theme.Ink;
+                }
+            }
+            if (control is Button button)
+            {
+                var primary = button.Tag is true;
+                button.Style = ButtonStyle(primary);
+                button.ClearValue(Control.ForegroundProperty);
+                foreach (var text in FindTextBlocks(button))
+                    text.Foreground = primary ? Theme.OnAccent : Theme.Ink;
             }
         }
         for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
         {
-            RefreshVisualTree(VisualTreeHelper.GetChild(root, index), previousInk, previousMuted);
+            RefreshVisualTree(VisualTreeHelper.GetChild(root, index), previousInk, previousMuted, application);
         }
+    }
+
+    private static IEnumerable<TextBlock> FindTextBlocks(DependencyObject root)
+    {
+        if (root is TextBlock text) yield return text;
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+            foreach (var child in FindTextBlocks(VisualTreeHelper.GetChild(root, index)))
+                yield return child;
     }
 
     public static void InstallGlobalStyles(Application application)
@@ -113,6 +140,7 @@ public static class UI
         selection.SetBinding(ContentPresenter.ContentStringFormatProperty, TemplatedParent(nameof(ItemsControl.ItemStringFormat)));
         selection.SetValue(FrameworkElement.MarginProperty, new Thickness(8, 2, 30, 2));
         selection.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        selection.SetBinding(TextElement.ForegroundProperty, TemplatedParent(nameof(Control.Foreground)));
         selection.SetValue(UIElement.IsHitTestVisibleProperty, false);
         root.AppendChild(selection);
 
@@ -370,7 +398,7 @@ public static class UI
         var content = new StackPanel { Orientation = Orientation.Horizontal };
         if (icon != null) { content.Children.Add(Icon(icon, 12, primary ? Theme.OnAccent : Theme.Ink)); content.Children.Add(new Border { Width = 6 }); }
         content.Children.Add(Text(title, 13, FontWeights.Medium, primary ? Theme.OnAccent : Theme.Ink));
-        var button = new Button { Content = content, Style = ButtonStyle(primary), Cursor = Cursors.Hand };
+        var button = new Button { Content = content, Style = ButtonStyle(primary), Cursor = Cursors.Hand, Tag = primary };
         button.Click += (_, _) => click();
         return button;
     }
@@ -379,7 +407,7 @@ public static class UI
     {
         var button = new Button
         {
-            Content = Icon(glyph, 11), Width = size, Height = size, Style = ButtonStyle(false, round: true), ToolTip = L10n.T(help), Cursor = Cursors.Hand,
+            Content = Icon(glyph, 11), Width = size, Height = size, Style = ButtonStyle(false, round: true), ToolTip = L10n.T(help), Cursor = Cursors.Hand, Tag = false,
         };
         button.Click += (_, _) => click();
         return button;
@@ -394,6 +422,8 @@ public static class UI
         var border = new FrameworkElementFactory(typeof(Border), "Back");
         border.SetValue(Border.CornerRadiusProperty, new CornerRadius(round ? 13 : 7));
         border.SetValue(Border.BackgroundProperty, primary ? Theme.Accent : Theme.ButtonFill);
+        border.SetValue(Border.BorderBrushProperty, primary ? Brushes.Transparent : Theme.Border);
+        border.SetValue(Border.BorderThicknessProperty, primary ? new Thickness(0) : new Thickness(1));
         border.SetValue(Border.PaddingProperty, round ? new Thickness(0) : new Thickness(12, 4, 12, 4));
         border.SetValue(FrameworkElement.MinHeightProperty, 26.0);
         var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
@@ -412,6 +442,7 @@ public static class UI
         template.Triggers.Add(disabled);
         var style = new Style(typeof(Button));
         style.Setters.Add(new Setter(Control.TemplateProperty, template));
+        style.Setters.Add(new Setter(Control.ForegroundProperty, primary ? Theme.OnAccent : Theme.Ink));
         style.Setters.Add(new Setter(Control.FocusVisualStyleProperty, null));
         Styles[(primary, round)] = style;
         return style;
@@ -436,13 +467,20 @@ public static class UI
     {
         var panel = new UniformGrid { Rows = 1, Columns = options.Count };
         var buttons = new List<Border>();
+        var selectedIndex = Math.Max(0, options.Select(o => o.Value).ToList().IndexOf(selected));
         void Select(int index)
         {
+            selectedIndex = index;
             for (var i = 0; i < buttons.Count; i++)
             {
-                buttons[i].Background = i == index ? Theme.SelectedSurface : Brushes.Transparent;
+                var chosen = i == index;
+                buttons[i].Background = chosen ? Theme.SelectedSurface : Brushes.Transparent;
+                buttons[i].BorderBrush = chosen ? Theme.Border : Brushes.Transparent;
+                buttons[i].BorderThickness = chosen ? new Thickness(1) : new Thickness(0);
                 buttons[i].Effect = i == index ? new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 3, ShadowDepth = 1, Direction = 270, Opacity = 0.15 } : null;
-                ((TextBlock)buttons[i].Child).FontWeight = i == index ? FontWeights.SemiBold : FontWeights.Normal;
+                var text = (TextBlock)buttons[i].Child;
+                text.Foreground = Theme.Ink;
+                text.FontWeight = chosen ? FontWeights.SemiBold : FontWeights.Normal;
             }
         }
         for (var index = 0; index < options.Count; index++)
@@ -454,8 +492,10 @@ public static class UI
             buttons.Add(cell);
             panel.Children.Add(cell);
         }
-        Select(Math.Max(0, options.Select(o => o.Value).ToList().IndexOf(selected)));
-        return new Border { Background = Theme.ButtonFill, CornerRadius = new CornerRadius(8), Child = panel };
+        Select(selectedIndex);
+        var segmented = new Border { Background = Theme.ButtonFill, CornerRadius = new CornerRadius(8), Child = panel };
+        segmented.Tag = (Action)(() => { Select(selectedIndex); segmented.Background = Theme.ButtonFill; });
+        return segmented;
     }
 
     public static CheckBox Check(string title, bool value, Action<bool> changed)
