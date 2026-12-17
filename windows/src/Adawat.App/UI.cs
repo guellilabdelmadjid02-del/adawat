@@ -465,6 +465,7 @@ public class ToolWindow : Window
     private readonly DockPanel _footer = new() { LastChildFill = false, Margin = new Thickness(16, 0, 16, 0), Height = 52 };
     private readonly StackPanel _leading = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     private readonly StackPanel _trailing = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Action<Adawat.Core.ThemeMode, bool> _themeChanged;
 
     public ToolWindow(string title, double width)
     {
@@ -504,7 +505,30 @@ public class ToolWindow : Window
         stack.Children.Add(_body);
         Content = stack;
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
-        SourceInitialized += (_, _) => Native.RoundCorners(new WindowInteropHelper(this).Handle);
+        SourceInitialized += (_, _) =>
+        {
+            var handle = new WindowInteropHelper(this).Handle;
+            Native.RoundCorners(handle);
+            ApplyThemeToChrome(handle);
+        };
+        _themeChanged = (_, _) =>
+        {
+            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!IsLoaded) return;
+                Background = Theme.Surface;
+                FlowDirection = Theme.Direction;
+                FontFamily = Theme.Font;
+                ApplyThemeToChrome(new WindowInteropHelper(this).Handle);
+            }));
+        };
+        Theme.ThemeChanged += _themeChanged;
+        Closed += (_, _) =>
+        {
+            // ToolWindow instances are application-long surfaces and should not retain closed windows.
+            Theme.ThemeChanged -= _themeChanged;
+        };
     }
 
     public UIElement Body { set => _body.Content = value; }
@@ -512,6 +536,13 @@ public class ToolWindow : Window
     public void Leading(params UIElement[] items) { foreach (var item in items) { if (item is FrameworkElement f) f.Margin = new Thickness(0, 0, 8, 0); _leading.Children.Add(item); } }
 
     public void Trailing(params UIElement[] items) { foreach (var item in items) { if (item is FrameworkElement f) f.Margin = new Thickness(8, 0, 0, 0); _trailing.Children.Add(item); } }
+
+    private static void ApplyThemeToChrome(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero) return;
+        var dark = Theme.IsDark ? 1 : 0;
+        Native.DwmSetWindowAttribute(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+    }
 
     /// <summary>Shows the window in front, as tool windows open from a drop while another app has focus.</summary>
     public void Present()

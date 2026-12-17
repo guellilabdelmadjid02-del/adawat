@@ -43,6 +43,7 @@ public static class Theme
 
     public static ThemeMode Mode { get; private set; } = ThemeMode.System;
     public static bool IsDark { get; private set; }
+    public static event Action<ThemeMode, bool>? ThemeChanged;
 
     public static FlowDirection Direction => Core.L10n.IsRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
 
@@ -80,6 +81,7 @@ public static class Theme
         Set(PetalStroke, IsDark ? Color.FromArgb(0x80, 0x58, 0x61, 0x72) : Color.FromArgb(0x38, 0x5D, 0x66, 0x66));
         Set(PetalHoverStroke, IsDark ? Color.FromArgb(0xB0, 0x75, 0x68, 0xF0) : Color.FromArgb(0x70, 0x3E, 0x2E, 0xAA));
         Set(Disc, IsDark ? Color.FromArgb(0xF0, 0x0D, 0x0E, 0x12) : Color.FromArgb(0xB8, 0xEE, 0xF0, 0xF2));
+        ThemeChanged?.Invoke(mode, IsDark);
     }
 
     private static bool UsesLightSystemTheme()

@@ -36,6 +36,12 @@ public sealed class Settings
     public int CompressVideoMaxHeight { get; set; }
     public bool HasSeenWelcome { get; set; }
     public ThemeMode Theme { get; set; } = ThemeMode.System;
+    /// <summary>Changes and immediately persists the application theme.</summary>
+    public void SetTheme(ThemeMode mode)
+    {
+        Theme = mode;
+        Save();
+    }
     /// <summary>"ar" or "en". The first run follows Windows' display language.</summary>
     public string Language { get; set; } = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ar" ? "ar" : "en";
 

@@ -37,8 +37,8 @@ public static class SettingsWindow
 
         Section("Appearance");
         stack.Children.Add(Row("Color theme", UI.Picker(
-            [(ThemeMode.System, "Follow system"), (ThemeMode.Light, "Light mode"), (ThemeMode.Dark, "Dark mode")],
-            settings.Theme, mode => { settings.Theme = mode; Save(); Theme.SetMode(mode); })));
+            [(ThemeMode.System, "System"), (ThemeMode.Light, "Light"), (ThemeMode.Dark, "Dark")],
+            settings.Theme, mode => { settings.SetTheme(mode); Theme.SetMode(mode); })));
         stack.Children.Add(UI.Divider());
 
         Section("Shortcuts while dragging");
@@ -93,9 +93,8 @@ public static class SettingsWindow
             settings.ConvertKey = defaults.ConvertKey; settings.ToolsKey = defaults.ToolsKey; settings.ActionsKey = defaults.ActionsKey;
             settings.OutputLocation = defaults.OutputLocation; settings.ShowResultsInFloat = defaults.ShowResultsInFloat; settings.PlaySounds = defaults.PlaySounds;
             settings.CompressPreset = defaults.CompressPreset; settings.VideoQuality = defaults.VideoQuality;
-            settings.Theme = defaults.Theme;
+            settings.SetTheme(defaults.Theme);
             Theme.SetMode(settings.Theme);
-            Save();
             window.Close();
             Present();
         }));

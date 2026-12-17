@@ -20,6 +20,9 @@ public static class L10n
         ["Follow system"] = "حسب النظام",
         ["Light mode"] = "فاتح",
         ["Dark mode"] = "داكن",
+        ["System"] = "النظام",
+        ["Light"] = "فاتح",
+        ["Dark"] = "داكن",
     };
     private static readonly List<(Regex Pattern, string Template)> Patterns = Load("patterns.ar.json")
         .Select(pair => (new Regex("^" + string.Join("(.+?)", Regex.Split(pair.Key, @"\{\d\}").Select(Regex.Escape)) + "$",
