@@ -158,7 +158,7 @@ public sealed class WheelWindow : Window
         _disc = new Ellipse
         {
             Width = (WheelGeometry.OuterRadius + 6.5) * 2, Height = (WheelGeometry.OuterRadius + 6.5) * 2,
-            Stroke = Theme.Border, StrokeThickness = 1,
+            Stroke = Theme.RimBrush(Theme.IsDark), StrokeThickness = 1.25,
             Fill = Theme.GlassGradient(Theme.IsDark), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
             Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 5, Direction = 270, Opacity = 0.18, Color = Color.FromRgb(0x26, 0x34, 0x38) },
         };
@@ -352,7 +352,14 @@ public sealed class WheelWindow : Window
             {
                 // The hovered petal moves a few pixels outward along its centre line.
                 var angle = -Math.PI / 2 + (double)index / count * 2 * Math.PI;
-                group.RenderTransform = new TranslateTransform(Math.Cos(angle) * 5, Math.Sin(angle) * 5);
+                var transform = new TranslateTransform();
+                var translateX = new DoubleAnimation(0, Math.Cos(angle) * 5, TimeSpan.FromMilliseconds(160))
+                { EasingFunction = new QuarticEase { EasingMode = EasingMode.EaseOut } };
+                var translateY = new DoubleAnimation(0, Math.Sin(angle) * 5, TimeSpan.FromMilliseconds(160))
+                { EasingFunction = new QuarticEase { EasingMode = EasingMode.EaseOut } };
+                transform.BeginAnimation(TranslateTransform.XProperty, translateX);
+                transform.BeginAnimation(TranslateTransform.YProperty, translateY);
+                group.RenderTransform = transform;
                 group.Effect = new DropShadowEffect { Color = Theme.AccentColor, BlurRadius = 12, ShadowDepth = 3, Direction = 270, Opacity = 0.35 };
             }
             else

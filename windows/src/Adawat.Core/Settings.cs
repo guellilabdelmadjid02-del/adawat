@@ -49,8 +49,8 @@ public sealed class Settings
         GlassOpacity = Math.Clamp(opacity, 0.55, 1.00);
         Save();
     }
-    /// <summary>"ar" or "en". The first run follows Windows' display language.</summary>
-    public string Language { get; set; } = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ar" ? "ar" : "en";
+    /// <summary>"ar" or "en". English is the default UI language for clear controls.</summary>
+    public string Language { get; set; } = "en";
 
     public void Save()
     {
@@ -66,7 +66,12 @@ public sealed class Settings
     {
         try
         {
-            if (File.Exists(FilePath)) return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), Json) ?? new();
+            if (File.Exists(FilePath))
+            {
+                var settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), Json) ?? new();
+                if (settings.Language is not ("ar" or "en")) settings.Language = "en";
+                return settings;
+            }
         }
         catch (Exception e) when (e is IOException or JsonException) { }
         return new();

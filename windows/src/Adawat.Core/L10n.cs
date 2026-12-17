@@ -33,7 +33,7 @@ public static class L10n
         .ToList();
 
     /// <summary>The app's language, chosen in Settings and read once at start.</summary>
-    public static bool IsArabic { get; private set; } = Settings.Current.Language == "ar";
+    public static bool IsArabic { get; private set; } = string.Equals(Settings.Current.Language, "ar", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsRightToLeft => IsArabic;
 

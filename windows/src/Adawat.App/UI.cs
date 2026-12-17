@@ -106,7 +106,8 @@ public static class UI
             new Setter(Control.ForegroundProperty, Theme.Ink));
         resources[typeof(Slider)] = StyleFor(typeof(Slider),
             new Setter(Control.ForegroundProperty, Theme.Accent),
-            new Setter(Control.BackgroundProperty, Theme.ButtonFill));
+            new Setter(Control.BackgroundProperty, Theme.GlassGradient(Theme.IsDark)),
+            new Setter(Control.BorderBrushProperty, Theme.RimBrush(Theme.IsDark)));
         resources[typeof(ProgressBar)] = StyleFor(typeof(ProgressBar),
             new Setter(Control.ForegroundProperty, Theme.Accent),
             new Setter(Control.BackgroundProperty, Theme.ButtonFill));
@@ -421,8 +422,8 @@ public static class UI
         var template = new ControlTemplate(typeof(Button));
         var border = new FrameworkElementFactory(typeof(Border), "Back");
         border.SetValue(Border.CornerRadiusProperty, new CornerRadius(round ? 13 : 7));
-        border.SetValue(Border.BackgroundProperty, primary ? Theme.Accent : Theme.ButtonFill);
-        border.SetValue(Border.BorderBrushProperty, primary ? Brushes.Transparent : Theme.Border);
+        border.SetValue(Border.BackgroundProperty, primary ? Theme.Accent : Theme.GlassGradient(Theme.IsDark));
+        border.SetValue(Border.BorderBrushProperty, primary ? Brushes.Transparent : Theme.RimBrush(Theme.IsDark));
         border.SetValue(Border.BorderThicknessProperty, primary ? new Thickness(0) : new Thickness(1));
         border.SetValue(Border.PaddingProperty, round ? new Thickness(0) : new Thickness(12, 4, 12, 4));
         border.SetValue(FrameworkElement.MinHeightProperty, 26.0);

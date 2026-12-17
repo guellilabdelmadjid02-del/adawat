@@ -75,19 +75,22 @@ public static class Theme
 
     public static LinearGradientBrush GlassGradient(bool dark)
     {
-        var top = dark ? Color.FromArgb((byte)(0xD8 * GlassOpacity), 0x23, 0x27, 0x31)
-                        : Color.FromArgb((byte)(0xDC * GlassOpacity), 0xFF, 0xFF, 0xFF);
-        var bottom = dark ? Color.FromArgb((byte)(0xE8 * GlassOpacity), 0x10, 0x12, 0x18)
-                          : Color.FromArgb((byte)(0xE8 * GlassOpacity), 0xF4, 0xF6, 0xF9);
+        var top = dark ? Color.FromArgb((byte)(0xE0 * GlassOpacity), 0x42, 0x49, 0x58)
+                        : Color.FromArgb((byte)(0xF2 * GlassOpacity), 0xFF, 0xFF, 0xFF);
+        var middle = dark ? Color.FromArgb((byte)(0xD2 * GlassOpacity), 0x1D, 0x21, 0x2A)
+                          : Color.FromArgb((byte)(0xEC * GlassOpacity), 0xF7, 0xF9, 0xFC);
+        var bottom = dark ? Color.FromArgb((byte)(0xEC * GlassOpacity), 0x10, 0x12, 0x18)
+                          : Color.FromArgb((byte)(0xF2 * GlassOpacity), 0xE9, 0xED, 0xF3);
         var gradient = new LinearGradientBrush(top, bottom, new Point(0.5, 0), new Point(0.5, 1));
+        gradient.GradientStops.Insert(1, new GradientStop(middle, 0.42));
         gradient.Freeze();
         return gradient;
     }
 
     public static SolidColorBrush RimBrush(bool dark)
     {
-        var rim = dark ? Color.FromArgb(0xA0, 0xE5, 0xEB, 0xFF)
-                       : Color.FromArgb(0xA0, 0xFF, 0xFF, 0xFF);
+        var rim = dark ? Color.FromArgb(0xC8, 0xE6, 0xEC, 0xFF)
+                       : Color.FromArgb(0xD0, 0xFF, 0xFF, 0xFF);
         var brush = new SolidColorBrush(rim);
         brush.Freeze();
         return brush;
