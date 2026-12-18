@@ -56,13 +56,13 @@
       "name": "one PDF",
       "files": ["report.pdf"],
       "convert": ["pdf.docx", "pdf.pptx", "pdf.epub", "pdf.md", "pdf.png", "pdf.jpg", "pdf.txt", { "id": "pdf.xlsx", "not": ["mac"] }, { "id": "pdf.pages", "only": ["mac"], "optional": true }],
-      "tools": ["pdf.compress", "pdf.metadata", "pdf.organize", "pdf.split", "pdf.ocr"]
+      "tools": ["pdf.editor", "pdf.compress", "pdf.metadata", "pdf.organize", "pdf.split", "pdf.ocr"]
     },
     {
       "name": "two PDFs",
       "files": ["report.pdf", "second.pdf"],
       "convert": ["pdf.docx", "pdf.pptx", "pdf.epub", "pdf.md", "pdf.png", "pdf.jpg", "pdf.txt", { "id": "pdf.xlsx", "not": ["mac"] }, { "id": "pdf.pages", "only": ["mac"], "optional": true }],
-      "tools": ["pdf.compress", "pdf.metadata", "pdf.merge", "pdf.split", "pdf.ocr"]
+      "tools": ["pdf.editor", "pdf.compress", "pdf.metadata", "pdf.merge", "pdf.split", "pdf.ocr"]
     },
     {
       "name": "one video",

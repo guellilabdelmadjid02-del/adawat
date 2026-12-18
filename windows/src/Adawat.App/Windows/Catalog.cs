@@ -16,6 +16,7 @@ public static class Catalog
         ToolWindows.Register("collage", CollageWindow.Make);
 
         // PDF
+        ToolWindows.Register("pdf-editor", PdfEditorWindow.Make);
         ToolWindows.Register("organize", OrganizeWindow.Make);
         ToolWindows.Register("merge", OrderWindow.MergePdfs);
 

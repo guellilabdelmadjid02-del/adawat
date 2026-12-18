@@ -6,6 +6,7 @@ using ImageMagick;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
 using PdfSharp.Pdf.Advanced;
+using PdfSharp.Fonts;
 using UglyToad.PdfPig.Content;
 using Pig = UglyToad.PdfPig;
 
@@ -17,10 +18,42 @@ public sealed record PageSlot(int Source, int Rotation = 0)
     public Guid Id { get; } = Guid.NewGuid();
 }
 
+public enum PdfOverlayKind { Highlight, Underline, Strikeout, Comment, Pen, Text, Image, Signature }
+
+public sealed record PdfOverlay(PdfOverlayKind Kind, double X, double Y, double Width, double Height, string? Text = null, string? ImagePath = null)
+{
+    public IReadOnlyList<(double X, double Y)> Points { get; init; } = [];
+}
+
 /// <summary>Everything Adawat does with PDFs: text (read or recognised), pages as pictures, compression, merging,
 /// splitting, organizing, and conversion to documents and spreadsheets.</summary>
 public static class PdfOps
 {
+    private sealed class WindowsFontResolver : IFontResolver
+    {
+        private static readonly string[] Candidates =
+        [
+            @"C:\Windows\Fonts\arial.ttf",
+            @"C:\Windows\Fonts\segoeui.ttf",
+            @"C:\Windows\Fonts\tahoma.ttf",
+        ];
+
+        public FontResolverInfo? ResolveTypeface(string familyName, bool bold, bool italic)
+        {
+            if (bold && File.Exists("C:/Windows/Fonts/arialbd.ttf"))
+                return new FontResolverInfo("C:/Windows/Fonts/arialbd.ttf");
+            var face = Candidates.Select(path => (path, exists: File.Exists(path))).FirstOrDefault(candidate => candidate.exists).path;
+            return face == null ? null : new FontResolverInfo(face);
+        }
+
+        public byte[]? GetFont(string faceName) => File.Exists(faceName) ? File.ReadAllBytes(faceName) : null;
+    }
+
+    static PdfOps()
+    {
+        GlobalFontSettings.FontResolver = new WindowsFontResolver();
+    }
+
     // MARK: Pages as pictures
 
     /// <summary>
@@ -37,8 +70,19 @@ public static class PdfOps
 
     public static int PageCount(string path)
     {
-        using var stream = File.OpenRead(path);
-        return PDFtoImage.Conversion.GetPageCount(stream);
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return PDFtoImage.Conversion.GetPageCount(stream);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new AdawatException("The PDF could not be opened.");
+        }
+        catch
+        {
+            throw new AdawatException("The file is not a valid PDF or could not be read.");
+        }
     }
 
     /// <summary>One page as a picture at <paramref name="dpi"/>, white behind transparent areas.</summary>
@@ -510,6 +554,104 @@ public static class PdfOps
                 graphics.DrawImage(form, 0, 0, page.Width.Point, page.Height.Point);
             }
             Save(result, output);
+        });
+        return output;
+    }
+
+    public static async Task<string> SaveEditor(string file, IReadOnlyList<PageSlot> slots,
+        IReadOnlyDictionary<int, IReadOnlyList<PdfOverlay>> overlays, OperationContext context)
+    {
+        if (slots.Count == 0) throw new AdawatException("Keep at least one page.");
+        var output = Output.PathFor(file, "pdf", "edited");
+        await Task.Run(() =>
+        {
+            using var source = Open(file, PdfDocumentOpenMode.Import);
+            using var result = new PdfDocument();
+            result.Info.Creator = "Adawat";
+            for (var index = 0; index < slots.Count; index++)
+            {
+                context.Progress((double)index / slots.Count);
+                var slot = slots[index];
+                var added = result.AddPage(source.Pages[slot.Source]);
+                added.Rotate = (source.Pages[slot.Source].Rotate + slot.Rotation) % 360;
+                if (!overlays.TryGetValue(slot.Source, out var items) || items.Count == 0) continue;
+                // WPF reports local canvas coordinates before the editor rotation.
+                // PDFsharp draws downwards. Undo only the source PDF's display rotation.
+                var finalRotation = added.Rotate;
+                var rotation = (source.Pages[slot.Source].Rotate % 360 + 360) % 360;
+                added.Rotate = 0;
+                using var graphics = PdfSharp.Drawing.XGraphics.FromPdfPage(added, PdfSharp.Drawing.XGraphicsPdfPageOptions.Append);
+                var width = added.Width.Point;
+                var height = added.Height.Point;
+                switch (rotation)
+                {
+                    case 90: graphics.TranslateTransform(0, height); break;
+                    case 180: graphics.TranslateTransform(width, height); break;
+                    case 270: graphics.TranslateTransform(width, 0); break;
+                }
+                if (rotation != 0) graphics.RotateTransform(-rotation);
+                if (rotation is 90 or 270) (width, height) = (height, width);
+                foreach (var item in items)
+                {
+                    var x = item.X * width;
+                    var y = item.Y * height;
+                    var w = item.Width * width;
+                    var h = item.Height * height;
+                    var pen = new PdfSharp.Drawing.XPen(PdfSharp.Drawing.XColors.Yellow, 4);
+                    switch (item.Kind)
+                    {
+                        case PdfOverlayKind.Highlight:
+                                graphics.DrawRectangle(new PdfSharp.Drawing.XSolidBrush(PdfSharp.Drawing.XColor.FromArgb(120, 255, 235, 59)), x, y, w, h);
+                            break;
+                        case PdfOverlayKind.Underline:
+                                graphics.DrawLine(new PdfSharp.Drawing.XPen(PdfSharp.Drawing.XColors.DeepSkyBlue, 2), x, y, x + w, y);
+                            break;
+                        case PdfOverlayKind.Strikeout:
+                                graphics.DrawLine(new PdfSharp.Drawing.XPen(PdfSharp.Drawing.XColors.Red, 2), x, y + h / 2, x + w, y + h / 2);
+                            break;
+                        case PdfOverlayKind.Comment:
+                            graphics.DrawRectangle(new PdfSharp.Drawing.XSolidBrush(
+                                PdfSharp.Drawing.XColor.FromArgb(220, 255, 235, 59)), x, y, w, h);
+                            var noteFont = new PdfSharp.Drawing.XFont("Arial", h * 0.25, PdfSharp.Drawing.XFontStyleEx.Bold);
+                            var noteState = graphics.Save();
+                            graphics.IntersectClip(new PdfSharp.Drawing.XRect(x, y, w, h));
+                            graphics.DrawString(item.Text ?? "", noteFont, PdfSharp.Drawing.XBrushes.Black,
+                                new PdfSharp.Drawing.XRect(x + 3, y, w, h), PdfSharp.Drawing.XStringFormats.CenterLeft);
+                            graphics.Restore(noteState);
+                            break;
+                        case PdfOverlayKind.Text:
+                        case PdfOverlayKind.Signature:
+                            var font = new PdfSharp.Drawing.XFont("Arial", Math.Max(8, h * 0.65));
+                            graphics.DrawString(item.Text ?? "", font, PdfSharp.Drawing.XBrushes.Black, new PdfSharp.Drawing.XRect(x, y, w, h),
+                                PdfSharp.Drawing.XStringFormats.TopLeft);
+                            break;
+                        case PdfOverlayKind.Pen:
+                            if (item.Points.Count > 1)
+                                for (var point = 1; point < item.Points.Count; point++)
+                                {
+                                    var from = item.Points[point - 1];
+                                    var to = item.Points[point];
+                                    graphics.DrawLine(pen, from.X * width, from.Y * height,
+                                        to.X * width, to.Y * height);
+                                }
+                            break;
+                        case PdfOverlayKind.Image:
+                            if (!string.IsNullOrWhiteSpace(item.ImagePath) && File.Exists(item.ImagePath))
+                                using (var image = PdfSharp.Drawing.XImage.FromFile(item.ImagePath))
+                                {
+                                    var scale = Math.Min(w / image.PixelWidth, h / image.PixelHeight);
+                                    var iw = image.PixelWidth * scale;
+                                    var ih = image.PixelHeight * scale;
+                                    graphics.DrawImage(image, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih);
+                                }
+                            break;
+                    }
+                }
+                added.Rotate = finalRotation;
+            }
+            var overlayCount = overlays.Sum(pair => pair.Value.Count);
+            Save(result, output);
+            context.Finish($"Saved PDF with {overlayCount} overlays");
         });
         return output;
     }

@@ -64,6 +64,22 @@ public static class SettingsWindow
 
         Section(L10n.T("General"));
         stack.Children.Add(UI.Check(L10n.T("Start with Windows"), Startup.IsEnabled, Startup.Set).Pad(0, 4));
+        stack.Children.Add(UI.Button("Check for Updates", async () =>
+        {
+            var result = await UpdateService.CheckAndDownloadAsync();
+            var message = result.Message ?? "";
+            if (result.UpdateAvailable && result.InstallerPath != null &&
+                MessageBox.Show(window, $"{L10n.T(message)}\n\n{L10n.T("Launch installer now?")}", L10n.T("Adawat Update"),
+                    MessageBoxButton.YesNo, MessageBoxImage.Information) == MessageBoxResult.Yes)
+            {
+                try { UpdateService.LaunchInstaller(result.InstallerPath); }
+                catch { MessageBox.Show(window, L10n.T("The update installer could not be launched."), L10n.T("Adawat Update"), MessageBoxButton.OK, MessageBoxImage.Error); }
+            }
+            else
+            {
+                MessageBox.Show(window, L10n.T(message), L10n.T("Adawat Update"), MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+        }).Pad(0, 4));
         var restart = UI.Button("Restart Now", () =>
         {
             Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true });

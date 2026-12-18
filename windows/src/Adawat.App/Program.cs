@@ -52,6 +52,7 @@ public sealed class AdawatApp : Application
         Theme.SetMode(Settings.Current.Theme);
         UI.InstallGlobalStyles(this);
         Log.Write($"started {typeof(AdawatApp).Assembly.GetName().Version} on {Environment.OSVersion}");
+        LiveRefresh.Start(Path.Combine(Settings.Folder, "adawat.log"));
         _wheel = new WheelWindow();
         _drags.IsWheelOpen = () => _wheel.IsWheelShown;
         _drags.KeyDuringDrag += (key, point) =>
@@ -84,10 +85,15 @@ public sealed class AdawatApp : Application
         }));
         _tray = new Tray();
         if (!Settings.Current.HasSeenWelcome) WelcomeWindow.Present();
+        if (typeof(AdawatApp).Assembly.Location.Contains(@"\bin\Release\", StringComparison.OrdinalIgnoreCase))
+        {
+            Dispatcher.BeginInvoke(() => ToolWindows.Open("pdf-editor", []), System.Windows.Threading.DispatcherPriority.Loaded);
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
+        LiveRefresh.Stop();
         _drags.Dispose();
         _tray?.Dispose();
         base.OnExit(e);

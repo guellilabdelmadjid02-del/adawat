@@ -9,7 +9,16 @@ public static class Runner
     /// <summary>A drop on the wheel: tools with options open their window, everything else runs right away.</summary>
     public static void Start(AdawatOperation operation, IReadOnlyList<string> files)
     {
-        if (operation.Window is { } window && ToolWindows.Open(window, files)) return;
+        if (operation.Window is { } window)
+        {
+            var application = Application.Current;
+            if (application != null)
+            {
+                if (application.Dispatcher.CheckAccess()) ToolWindows.Open(window, files);
+                else application.Dispatcher.Invoke(() => ToolWindows.Open(window, files));
+            }
+            return;
+        }
         Run(operation, files);
     }
 
@@ -81,9 +90,17 @@ public static class Log
             {
                 Directory.CreateDirectory(Settings.Folder);
                 if (File.Exists(FilePath) && new FileInfo(FilePath).Length > 2_000_000) File.Delete(FilePath);
-                File.AppendAllText(FilePath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {text}{Environment.NewLine}");
+                var clean = text.Replace('\0', ' ').Replace('\r', ' ').Replace('\n', ' ');
+                clean = new string(clean.Where(ch => !char.IsControl(ch) || ch == '\t').ToArray()).Replace('\t', ' ');
+                File.AppendAllText(FilePath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {clean}{Environment.NewLine}");
             }
         }
         catch (IOException) { }
+    }
+
+    public static void Write(Exception exception, string context)
+    {
+        Write($"{context}: {exception.GetType().Name}: {exception.Message}");
+        Write(exception.StackTrace ?? "no stack trace");
     }
 }

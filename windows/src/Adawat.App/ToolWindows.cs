@@ -6,6 +6,7 @@ namespace Adawat.App;
 public static class ToolWindows
 {
     private static readonly Dictionary<string, Func<IReadOnlyList<string>, Window?>> Makers = new();
+    private static readonly HashSet<Window> OpenWindows = [];
 
     public static IEnumerable<string> Names => Makers.Keys;
 
@@ -20,11 +21,24 @@ public static class ToolWindows
         {
             var window = make(files);
             if (window == null) return true;
+            OpenWindows.Add(window);
+            Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            window.Closed += (_, _) =>
+            {
+                OpenWindows.Remove(window);
+                if (OpenWindows.Count == 0) Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            };
             if (window is ToolWindow tool) tool.Present(); else { window.Show(); window.Activate(); }
             return true;
         }
         catch (Core.AdawatException e)
         {
+            Hud.Shared.ShowMessage(e.Message, Hud.Style.Failure);
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log.Write(e, $"Could not open tool window '{name}'");
             Hud.Shared.ShowMessage(e.Message, Hud.Style.Failure);
             return true;
         }

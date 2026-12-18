@@ -163,6 +163,11 @@ public static class Catalog
 
         if (kinds.SetEquals([FileKind.Pdf]))
         {
+            if (files.Count > 0 && files.All(file =>
+                    File.Exists(file) && string.Equals(Path.GetExtension(file), ".pdf", StringComparison.OrdinalIgnoreCase)))
+            {
+                ops.Add(Tool("pdf.editor", "PDF Editor", "PDF Editor", Icons.Pdf, NeedsWindow, "pdf-editor"));
+            }
             ops.Add(Tool("pdf.compress", "Compress", null, Icons.Compress, PdfOps.Compress));
             ops.Add(Tool("pdf.metadata", "Remove Metadata", "Metadata", Icons.Metadata, PdfOps.StripMetadata));
             ops.Add(single ? Tool("pdf.organize", "Organize Pages", "Organize", Icons.Organize, NeedsWindow, "organize")

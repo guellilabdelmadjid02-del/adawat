@@ -46,6 +46,22 @@ public sealed class Tray : IDisposable
         menu.Items.Add(hint);
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("New Float", () => Floats.Create([]), ""));
+        menu.Items.Add(Item("PDF Editor…", () => ToolWindows.Open("pdf-editor", []), ""));
+        menu.Items.Add(Item("Check for Updates…", async () =>
+        {
+            var result = await UpdateService.CheckAndDownloadAsync();
+            if (result.UpdateAvailable && result.InstallerPath != null &&
+                System.Windows.MessageBox.Show($"{L10n.T(result.Message ?? "")}\n\n{L10n.T("Launch installer now?")}",
+                    L10n.T("Adawat Update"), MessageBoxButton.YesNo, MessageBoxImage.Information) == MessageBoxResult.Yes)
+            {
+                try { UpdateService.LaunchInstaller(result.InstallerPath); }
+                catch { System.Windows.MessageBox.Show(L10n.T("The update installer could not be launched."), L10n.T("Adawat Update"), MessageBoxButton.OK, MessageBoxImage.Error); }
+            }
+            else
+            {
+                System.Windows.MessageBox.Show(L10n.T(result.Message ?? ""), L10n.T("Adawat Update"), MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+        }, ""));
         var closeFloats = Item("Close All Floats", Floats.CloseAll, "");
         menu.Items.Add(closeFloats);
         menu.Items.Add(Item("Create QR Code…", () => ToolWindows.Open("qr", []), ""));
