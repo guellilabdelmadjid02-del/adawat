@@ -62,8 +62,8 @@ public static class SettingsWindow
                                                         settings.VideoQuality, v => { settings.VideoQuality = v; Save(); })));
         stack.Children.Add(UI.Divider());
 
-        Section("General");
-        stack.Children.Add(UI.Check("Start Adawat when Windows starts", Startup.IsEnabled, Startup.Set).Pad(0, 4));
+        Section(L10n.T("General"));
+        stack.Children.Add(UI.Check(L10n.T("Start with Windows"), Startup.IsEnabled, Startup.Set).Pad(0, 4));
         var restart = UI.Button("Restart Now", () =>
         {
             Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true });
@@ -107,13 +107,29 @@ public static class SettingsWindow
 public static class Startup
 {
     private const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string ValueName = "Adawat";
 
-    public static bool IsEnabled => Registry.CurrentUser.OpenSubKey(Key)?.GetValue("Adawat") != null;
+    public static bool IsEnabled
+    {
+        get
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(Key, false);
+            return key?.GetValue(ValueName) is string;
+        }
+    }
 
     public static void Set(bool enabled)
     {
-        using var key = Registry.CurrentUser.CreateSubKey(Key);
-        if (enabled) key.SetValue("Adawat", $"\"{Environment.ProcessPath}\"");
-        else key.DeleteValue("Adawat", false);
+        using var key = Registry.CurrentUser.CreateSubKey(Key, true);
+        if (enabled)
+        {
+            var executable = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(executable)) return;
+            key.SetValue(ValueName, $"\"{executable}\"");
+        }
+        else
+        {
+            key.DeleteValue(ValueName, false);
+        }
     }
 }
