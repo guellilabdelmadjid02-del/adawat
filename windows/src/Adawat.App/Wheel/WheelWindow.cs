@@ -175,6 +175,8 @@ public sealed class WheelWindow : Window
         _root.Children.Add(_centerPill);
         _root.RenderTransform = _scale;
         _root.AllowDrop = true;
+        _root.PreviewDragEnter += (_, e) => OnDrag(e, entering: true);
+        _root.PreviewDragOver += (_, e) => OnDrag(e, entering: false);
         _root.DragEnter += (_, e) => OnDrag(e, entering: true);
         _root.DragOver += (_, e) => OnDrag(e, entering: false);
         _root.DragLeave += (_, e) =>
@@ -271,7 +273,8 @@ public sealed class WheelWindow : Window
     private void OnDrag(DragEventArgs e, bool entering)
     {
         e.Handled = true;
-        if (entering && e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+        var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+        if (files is { Length: > 0 } && (!ReferenceEquals(files, _files) || entering))
         {
             _files = files;
             _operations = Catalog.For(Mode, _files);
