@@ -246,7 +246,7 @@ public static class UpdateService
 
     private static bool IsLiveDevBuild()
     {
-        var location = typeof(UpdateService).Assembly.Location;
+        var location = AppContext.BaseDirectory;
         return location.Contains(@"\windows\src\Adawat.App\bin\", StringComparison.OrdinalIgnoreCase);
     }
 

@@ -85,7 +85,7 @@ public sealed class AdawatApp : Application
         }));
         _tray = new Tray();
         if (!Settings.Current.HasSeenWelcome) WelcomeWindow.Present();
-        if (typeof(AdawatApp).Assembly.Location.Contains(@"\bin\Release\", StringComparison.OrdinalIgnoreCase))
+        if (AppContext.BaseDirectory.Contains(@"\bin\Release\", StringComparison.OrdinalIgnoreCase))
         {
             Dispatcher.BeginInvoke(() => ToolWindows.Open("pdf-editor", []), System.Windows.Threading.DispatcherPriority.Loaded);
         }

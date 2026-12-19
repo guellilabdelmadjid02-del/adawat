@@ -22,6 +22,7 @@ public enum PdfOverlayKind { Highlight, Underline, Strikeout, Comment, Pen, Text
 
 public sealed record PdfOverlay(PdfOverlayKind Kind, double X, double Y, double Width, double Height, string? Text = null, string? ImagePath = null)
 {
+    public PdfTextFormat? Format { get; init; }
     public IReadOnlyList<(double X, double Y)> Points { get; init; } = [];
 }
 
@@ -40,6 +41,12 @@ public static class PdfOps
 
         public FontResolverInfo? ResolveTypeface(string familyName, bool bold, bool italic)
         {
+#if WINDOWS
+            if (PdfInlineText.Face(familyName, bold, italic).TryGetGlyphTypeface(out var glyph)
+                && glyph.FontUri.IsFile && Path.GetExtension(glyph.FontUri.LocalPath).Equals(".ttf", StringComparison.OrdinalIgnoreCase)
+                && File.Exists(glyph.FontUri.LocalPath))
+                return new FontResolverInfo(glyph.FontUri.LocalPath);
+#endif
             if (bold && File.Exists("C:/Windows/Fonts/arialbd.ttf"))
                 return new FontResolverInfo("C:/Windows/Fonts/arialbd.ttf");
             var face = Candidates.Select(path => (path, exists: File.Exists(path))).FirstOrDefault(candidate => candidate.exists).path;
@@ -68,12 +75,13 @@ public static class PdfOps
         finally { System.Globalization.CultureInfo.CurrentCulture = culture; }
     }
 
+    internal static readonly object RenderGate = new();
     public static int PageCount(string path)
     {
         try
         {
             using var stream = File.OpenRead(path);
-            return PDFtoImage.Conversion.GetPageCount(stream);
+            lock (RenderGate) return PDFtoImage.Conversion.GetPageCount(stream);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -89,10 +97,18 @@ public static class PdfOps
     public static MagickImage RenderPage(string path, int page, int dpi = 150)
     {
         using var stream = File.OpenRead(path);
-        using var bitmap = PDFtoImage.Conversion.ToImage(stream, page: page, leaveOpen: false,
-            options: new PDFtoImage.RenderOptions(Dpi: dpi, WithAnnotations: true, WithFormFill: true, BackgroundColor: SkiaSharp.SKColors.White));
-        using var data = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
-        return new MagickImage(data.ToArray());
+        return RenderPage(stream, page, dpi);
+    }
+
+    public static MagickImage RenderPage(Stream stream, int page, int dpi)
+    {
+        lock (RenderGate)
+        {
+            using var bitmap = PDFtoImage.Conversion.ToImage(stream, page: page, leaveOpen: true,
+                options: new PDFtoImage.RenderOptions(Dpi: dpi, WithAnnotations: true, WithFormFill: true, BackgroundColor: SkiaSharp.SKColors.White));
+            using var data = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            return new MagickImage(data.ToArray());
+        }
     }
 
     public static async Task<IReadOnlyList<string>> RenderPages(IReadOnlyList<string> files, ImageFormat format, OperationContext context)
@@ -559,13 +575,14 @@ public static class PdfOps
     }
 
     public static async Task<string> SaveEditor(string file, IReadOnlyList<PageSlot> slots,
-        IReadOnlyDictionary<int, IReadOnlyList<PdfOverlay>> overlays, OperationContext context)
+        IReadOnlyDictionary<int, IReadOnlyList<PdfOverlay>> overlays, OperationContext context, byte[]? editedSource = null)
     {
         if (slots.Count == 0) throw new AdawatException("Keep at least one page.");
         var output = Output.PathFor(file, "pdf", "edited");
         await Task.Run(() =>
         {
-            using var source = Open(file, PdfDocumentOpenMode.Import);
+            using var editedStream = editedSource == null ? null : new MemoryStream(editedSource);
+            using var source = editedStream == null ? Open(file, PdfDocumentOpenMode.Import) : PdfReader.Open(editedStream, PdfDocumentOpenMode.Import);
             using var result = new PdfDocument();
             result.Info.Creator = "Adawat";
             for (var index = 0; index < slots.Count; index++)
@@ -597,6 +614,14 @@ public static class PdfOps
                     var y = item.Y * height;
                     var w = item.Width * width;
                     var h = item.Height * height;
+#if WINDOWS
+                    if (item.Format is { } format && item.Kind is PdfOverlayKind.Text or PdfOverlayKind.Comment or PdfOverlayKind.Signature)
+                    {
+                        PdfInlineText.DrawFormatted(graphics, item.Text ?? "", format, new System.Windows.Rect(x, y, w, h),
+                            null, item.Kind == PdfOverlayKind.Comment);
+                        continue;
+                    }
+#endif
                     var pen = new PdfSharp.Drawing.XPen(PdfSharp.Drawing.XColors.Yellow, 4);
                     switch (item.Kind)
                     {

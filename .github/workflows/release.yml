@@ -1,12 +1,11 @@
 name: Build platform releases
 
+# Validation only. Tagged releases are assembled in a verified draft by one publisher.
 on:
   workflow_dispatch:
-  release:
-    types: [published]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
@@ -16,17 +15,14 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-      - name: Build Windows app and CLI
+      - name: Restore, build and test Windows
         shell: pwsh
         run: |
-          dotnet build windows/src/Adawat.App/Adawat.App.csproj -c Release --no-restore
-          dotnet build windows/src/Adawat.Cli/Adawat.Cli.csproj -c Release --no-restore
-      - name: Upload Windows artifacts
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            windows/src/Adawat.App/bin/Release/**/Adawat.exe
-            windows/src/Adawat.Cli/bin/Release/**/adawat-cli.exe
+          dotnet restore windows/Adawat.slnx
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build windows/Adawat.slnx -c Release --no-restore -warnaserror
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet test windows/Adawat.slnx -c Release --no-build
 
   android:
     runs-on: ubuntu-latest
@@ -40,8 +36,4 @@ jobs:
         run: bash android/tools/fetch-native.sh
       - name: Build Android debug APK
         working-directory: android
-        run: ./gradlew assembleDebug
-      - name: Upload Android APK
-        uses: softprops/action-gh-release@v2
-        with:
-          files: android/app/build/outputs/apk/debug/app-debug.apk
+        run: bash ./gradlew assembleDebug testDebugUnitTest

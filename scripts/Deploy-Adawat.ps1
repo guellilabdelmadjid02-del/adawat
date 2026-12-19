@@ -1,4 +1,4 @@
-# Run after saving open work. -WaitForSave requires a new PDF edit and save.
+﻿# Run after saving open work. -WaitForSave requires a new PDF edit and save.
 [CmdletBinding()]
 param(
     [switch]$VerifyOnly,
@@ -57,7 +57,7 @@ if (!$VerifyOnly) {
     Write-Host "Started Adawat PID $($app.Id). Startup logged in $log"
 }
 if ($WaitForSave) {
-    Write-Host 'Open the PDF editor, add a visible overlay, then save a new PDF.'
+    Write-Host 'Open the PDF editor, edit text or add an overlay, then save a new PDF.'
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     do {
         Start-Sleep -Seconds 1
@@ -71,16 +71,18 @@ if ($WaitForSave) {
     Write-Host 'Checking the latest recorded save, which may predate deployment.'
     $entries = Read-AdawatLog
 }
-$count = $null
+$count = $inlineCount = $null
 $save = $null
 foreach ($line in ($entries -split '\r?\n')) {
+    if ($line -match 'PDF editor persisted inline edits: (\d+)') { $inlineCount = [int]$Matches[1] }
     if ($line -match 'PDF editor persisted overlays: (\d+)') { $count = [int]$Matches[1] }
-    if ($line -match 'PDF editor save failed| started [0-9]') { $count = $null }
+    if ($line -match 'PDF editor save failed| started [0-9]') { $count = $inlineCount = $null }
     if ($line -match 'PDF editor saved: (.+)$') {
         $save = $Matches[1].Trim()
         $overlays = $count
+        $inlineEdits = $inlineCount
         $record = $line
-        $count = $null
+        $count = $inlineCount = $null
     }
 }
 if (!$save) { throw "No PDF save found in $log" }
@@ -91,9 +93,9 @@ try {
     $n = $stream.Read($bytes,0,8)
     $header = [Text.Encoding]::ASCII.GetString($bytes)
     if ($n -ne 8 -or $header -cnotmatch '^%PDF-\d\.\d$' -or $stream.Length -le 8) { throw "Invalid PDF header or size in $save" }
-    Write-Host "$record`nHeader $header | $($stream.Length) bytes | Logged overlays $overlays"
+    Write-Host "$record`nHeader $header | $($stream.Length) bytes | Logged overlays $overlays | Inline edits $inlineEdits"
 } finally { $stream.Dispose() }
-if (!($overlays -gt 0)) {
-    if ($WaitForSave) { throw 'No positive overlay count recorded for this save.' }
-    Write-Warning 'No positive overlay count recorded for this save.'
+if (!($overlays -gt 0 -or $inlineEdits -gt 0)) {
+    if ($WaitForSave) { throw 'No overlays or inline edits recorded for this save.' }
+    Write-Warning 'No overlays or inline edits recorded for this save.'
 }

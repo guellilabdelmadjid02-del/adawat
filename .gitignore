@@ -20,3 +20,7 @@ linux/build/
 *.log
 Thumbs.db
 Desktop.ini
+
+# Local UI verification captures and generated PDF fixture
+Adawat-UI-audit.zip
+/windows/tests/Adawat.Core.Tests/eight-embedded.pdf

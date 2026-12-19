@@ -1,3 +1,4 @@
+using System.Windows.Controls.Primitives;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -17,23 +18,45 @@ public static class PdfEditorWindow
     {
         public required int SourceIndex { get; init; }
         public int Rotation { get; set; }
+        public PdfTextEdit[] Edits { get; set; } = [];
         public BitmapSource? Thumbnail { get; set; }
     }
+
+    private sealed record EditorState(List<PageItem> Pages, Dictionary<int, List<PdfOverlay>> Overlays,
+        int Current, int[] Selection, bool Enhanced, PdfTextRun? Run, int Overlay, int Start, int Length);
 
     public static Window Make(IReadOnlyList<string> files)
     {
         var source = files.FirstOrDefault(file =>
             File.Exists(file) && string.Equals(Path.GetExtension(file), ".pdf", StringComparison.OrdinalIgnoreCase));
-        var window = new ToolWindow("PDF Editor", 980);
+        var window = new ToolWindow("PDF Editor", Math.Min(1220, SystemParameters.WorkArea.Width - 40));
         FileSystemWatcher? pdfWatcher = null;
         var model = new List<PageItem>();
         var selected = new HashSet<int>();
-        var undo = new Stack<List<PageItem>>();
-        var redo = new Stack<List<PageItem>>();
+        var history = new EditorHistory<EditorState>();
+        var theme = new ResourceDictionary
+        {
+            Source = new Uri("/Adawat;component/Windows/PdfEditorTheme.xaml", UriKind.Relative)
+        };
+        var actionStyle = (Style)theme["EditorAction"];
+        var toolbox = new PdfEditorToolbox(theme);
+        var accent = (Brush)theme["EditorAccent"];
+        var panelBrush = new SolidColorBrush(Color.FromRgb(29, 30, 37));
+        var silver = Brushes.Gainsboro;
+        bool enhanced = false;
+        int activeOverlay = -1, rangeStart = 0, rangeLength = 0;
+        PdfTextRun? activeRun = null;
+        System.Windows.Shapes.Line Guide() => new()
+        {
+            Stroke = Brushes.DodgerBlue, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 4, 3 },
+            Visibility = Visibility.Collapsed, IsHitTestVisible = false
+        };
+        var guideX = Guide();
+        var guideY = Guide();
         var thumbnails = new StackPanel();
         var thumbnailScroll = new ScrollViewer
         {
-            Width = 176,
+            Width = 188,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Background = Theme.Surface,
@@ -56,11 +79,12 @@ public static class PdfEditorWindow
         canvasScroll.Content = canvasHost;
         var overlayCanvas = new Canvas
         {
-            IsHitTestVisible = false,
-            Background = Brushes.Transparent,
+            Background = null,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        var inline = new PdfInlineLayer(canvasImage);
+        canvasHost.Children.Add(inline);
         canvasHost.Children.Add(overlayCanvas);
         var overlayMode = "";
         var overlays = new Dictionary<int, List<PdfOverlay>>();
@@ -76,6 +100,58 @@ public static class PdfEditorWindow
         var current = -1;
         Action refreshToolbar = () => { };
         var loadToken = new CancellationTokenSource();
+        inline.Changed = changes =>
+        {
+            if (current < 0 || current >= model.Count) return;
+            Snapshot();
+            model[current].Edits = changes;
+            UpdatePreview();
+            refreshToolbar();
+        };
+        inline.Error = message =>
+        {
+            statusFile.Text = message;
+            Log.Write("PDF inline edit failed: " + message);
+        };
+        window.PreviewKeyDown += (_, e) =>
+        {
+            var mods = Keyboard.Modifiers;
+            if (mods == ModifierKeys.Control && e.Key == Key.S)
+            {
+                e.Handled = true;
+                toolbox.CommitSize();
+                Save(false);
+                return;
+            }
+            if (mods == ModifierKeys.Control && e.Key == Key.F)
+            {
+                e.Handled = true;
+                Find();
+                return;
+            }
+            if (Keyboard.FocusedElement is TextBoxBase || toolbox.SizeFocused)
+            {
+                if (mods == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.Z &&
+                    Keyboard.FocusedElement is TextBoxBase box)
+                {
+                    if (box.CanRedo) box.Redo();
+                    e.Handled = true;
+                }
+                return;
+            }
+            if (mods == ModifierKeys.Control && e.Key is Key.Z or Key.Y ||
+                mods == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.Z)
+            {
+                e.Handled = true;
+                Restore(e.Key == Key.Y || mods.HasFlag(ModifierKeys.Shift));
+                return;
+            }
+            if (e.Key == Key.Escape && overlayMode.Length > 0)
+            {
+                SetOverlayMode("");
+                e.Handled = true;
+            }
+        };
         Action<string>? overlaysRefresh = null;
         overlaysRefresh = pdfPath =>
         {
@@ -85,6 +161,7 @@ public static class PdfEditorWindow
         LiveRefresh.OverlaysChanged += overlaysRefresh;
         window.Closed += (_, _) =>
         {
+            inline.Reset();
             loadToken.Cancel();
             pdfWatcher?.Dispose();
             LiveRefresh.OverlaysChanged -= overlaysRefresh;
@@ -104,15 +181,180 @@ public static class PdfEditorWindow
 
         if (source != null) WatchSource(source);
 
-        void Snapshot()
+        EditorState Capture() => new(model.Select(p => new PageItem
         {
-            undo.Push(model.Select(page => new PageItem
+            SourceIndex = p.SourceIndex, Thumbnail = p.Thumbnail, Rotation = p.Rotation, Edits = p.Edits
+        }).ToList(), overlays.ToDictionary(p => p.Key, p => p.Value.ToList()), current, selected.ToArray(), enhanced,
+            activeRun, activeOverlay, rangeStart, rangeLength);
+
+        void Snapshot() => history.Push(Capture());
+
+        void Restore(bool forward)
+        {
+            inline.Finish(true);
+            if (forward ? !history.CanRedo : !history.CanUndo) return;
+            var state = forward ? history.Redo(Capture()) : history.Undo(Capture());
+            model.Clear();
+            model.AddRange(state.Pages);
+            overlays = state.Overlays;
+            selected.Clear();
+            selected.UnionWith(state.Selection);
+            current = state.Current;
+            enhanced = state.Enhanced;
+            activeRun = state.Run;
+            activeOverlay = state.Overlay;
+            rangeStart = state.Start;
+            rangeLength = state.Length;
+            ApplyQuality();
+            RenderThumbnails();
+            UpdatePreview();
+            refreshToolbar();
+        }
+
+        PdfOverlay? SelectedOverlay()
+        {
+            if (current < 0 || current >= model.Count || !overlays.TryGetValue(model[current].SourceIndex, out var items))
+                return null;
+            return activeOverlay >= 0 && activeOverlay < items.Count ? items[activeOverlay] : null;
+        }
+
+        PdfTextEdit? SelectedEdit()
+        {
+            if (activeRun == null || current < 0 || current >= model.Count || activeRun.Page != model[current].SourceIndex)
+                return null;
+            return model[current].Edits.FirstOrDefault(e => e.Run == activeRun) ?? new(activeRun, activeRun.Text);
+        }
+
+        PdfTextFormat FormatOf(PdfOverlay item, PageItem page) =>
+            PdfInlineText.OverlayFormat(item, item.Height * (page.Thumbnail?.PixelHeight ?? 1584) / 2d);
+
+        void SyncTools()
+        {
+            var item = SelectedOverlay();
+            var format = item == null ? inline.LiveFormat ?? SelectedEdit()?.Effective : FormatOf(item, model[current]);
+            toolbox.Sync(format, item?.Kind.ToString() ?? (rangeLength > 0 ? "Text selection" : "Inline text"),
+                rangeStart, enhanced);
+        }
+
+        void SelectTarget(PdfTextRun? run = null, int overlay = -1, int start = 0, int length = 0)
+        {
+            activeRun = run;
+            activeOverlay = overlay;
+            rangeStart = start;
+            rangeLength = length;
+            SyncTools();
+        }
+
+        void FormatTarget(Func<PdfTextFormat, int, PdfTextFormat> apply)
+        {
+            inline.Finish(true);
+            if (SelectedEdit() is { } edit)
             {
-                SourceIndex = page.SourceIndex,
-                Rotation = page.Rotation,
-                Thumbnail = page.Thumbnail,
-            }).ToList());
-            redo.Clear();
+                var next = apply(edit.Effective, edit.Value.Length);
+                if (next == edit.Effective) { SyncTools(); return; }
+                Snapshot();
+                var page = model[current];
+                page.Edits = page.Edits.Where(e => e.Run != edit.Run).Append(edit with { Format = next }).ToArray();
+            }
+            else if (SelectedOverlay() is { } item)
+            {
+                var page = model[current];
+                var previous = FormatOf(item, page);
+                var next = apply(previous, item.Text?.Length ?? 0);
+                if (previous == next) { SyncTools(); return; }
+                Snapshot();
+                overlays[page.SourceIndex][activeOverlay] = item with { Format = next };
+            }
+            else return;
+            UpdatePreview();
+            refreshToolbar();
+        }
+
+        void ApplyQuality()
+        {
+            canvasHost.UseLayoutRounding = canvasHost.SnapsToDevicePixels = enhanced;
+            RenderOptions.SetBitmapScalingMode(canvasImage, enhanced ? BitmapScalingMode.HighQuality : BitmapScalingMode.Unspecified);
+            TextOptions.SetTextRenderingMode(canvasHost, enhanced ? TextRenderingMode.Grayscale : TextRenderingMode.Auto);
+            TextOptions.SetTextFormattingMode(canvasHost, TextFormattingMode.Ideal);
+        }
+
+        void Enhance()
+        {
+            inline.Finish(true);
+            Snapshot();
+            enhanced = true;
+            ApplyQuality();
+            foreach (var page in model)
+            {
+                page.Edits = page.Edits.Select(e => e with
+                {
+                    Format = e.Effective.Apply(e.Value.Length, 0, 0, style => style.Polish())
+                }).ToArray();
+                if (!overlays.TryGetValue(page.SourceIndex, out var items)) continue;
+                for (int i = 0; i < items.Count; i++)
+                {
+                    var item = items[i];
+                    if (item.Text != null)
+                        items[i] = item with { Format = FormatOf(item, page).Apply(item.Text.Length, 0, 0, s => s.Polish()) };
+                }
+            }
+            UpdatePreview();
+            refreshToolbar();
+            statusFile.Text = "Polished · snap guides on · hold Alt to bypass";
+        }
+
+        inline.Selection = (run, start, count) => SelectTarget(run, -1, start, count);
+        toolbox.StyleChanged = change => FormatTarget((format, length) =>
+            format.Apply(length, rangeStart, rangeLength, change));
+        toolbox.ParagraphChanged = change => FormatTarget((format, _) => change(format));
+        toolbox.Polish = Enhance;
+        toolbox.ModeChanged = mode => { SetOverlayMode(""); inline.Mode = mode; };
+        toolbox.Guides.Click += (_, _) =>
+        {
+            Snapshot();
+            enhanced = toolbox.Guides.IsChecked == true;
+            ClearGuides();
+            ApplyQuality();
+            refreshToolbar();
+        };
+        toolbox.SelectMode = () => SetOverlayMode("");
+        toolbox.Tool = SetOverlayMode;
+
+        void ClearGuides()
+        {
+            guideX.Visibility = guideY.Visibility = Visibility.Collapsed;
+        }
+
+        Point Snap(Point p)
+        {
+            ClearGuides();
+            if (!enhanced || overlayMode is "" or "Pen" || Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) return p;
+            var width = overlayCanvas.Width;
+            var height = overlayCanvas.Height;
+            var xs = new List<double> { width / 2 };
+            var ys = new List<double> { height / 2 };
+            foreach (var r in inline.Guides)
+            {
+                xs.Add(r.Left); xs.Add(r.Right);
+                ys.Add(r.Top); ys.Add(r.Bottom);
+            }
+            if (current >= 0 && overlays.TryGetValue(model[current].SourceIndex, out var items))
+                foreach (var item in items) { xs.Add(item.X * width); ys.Add(item.Y * height); }
+            var x = xs.MinBy(v => Math.Abs(v - p.X));
+            var y = ys.MinBy(v => Math.Abs(v - p.Y));
+            if (Math.Abs(p.X - x) <= 5)
+            {
+                p.X = guideX.X1 = guideX.X2 = x;
+                guideX.Y2 = height;
+                guideX.Visibility = Visibility.Visible;
+            }
+            if (Math.Abs(p.Y - y) <= 5)
+            {
+                p.Y = guideY.Y1 = guideY.Y2 = y;
+                guideY.X2 = width;
+                guideY.Visibility = Visibility.Visible;
+            }
+            return p;
         }
 
         void UpdateStatus()
@@ -143,12 +385,13 @@ public static class PdfEditorWindow
         {
             if (current < 0 || current >= model.Count)
             {
+                inline.Reset();
                 canvasImage.Source = null;
                 UpdateStatus();
                 return;
             }
             var page = model[current];
-            canvasImage.Source = page.Thumbnail;
+            if (page.Thumbnail == null) { inline.Reset(); canvasImage.Source = null; }
             if (page.Thumbnail != null)
             {
                 canvasImage.Width = page.Thumbnail.PixelWidth * zoom / 100;
@@ -164,6 +407,7 @@ public static class PdfEditorWindow
                 overlayCanvas.RenderTransform = transform == null ? null : transform.Clone();
                 overlayCanvas.Width = canvasImage.Width;
                 overlayCanvas.Height = canvasImage.Height;
+                inline.Present(source!, page.SourceIndex, page.Thumbnail, page.Edits, overlayCanvas);
             }
             RenderOverlays();
             UpdateStatus();
@@ -171,8 +415,14 @@ public static class PdfEditorWindow
 
         void SetOverlayMode(string mode)
         {
+            inline.Finish(true);
+            inline.IsHitTestVisible = mode.Length == 0;
             overlayMode = mode;
-            overlayCanvas.IsHitTestVisible = mode.Length > 0;
+            toolbox.Activate(mode);
+            overlayCanvas.Background = mode.Length > 0 ? Brushes.Transparent : null;
+            ClearGuides();
+            if (mode.Length > 0) SelectTarget();
+            RenderOverlays();
             statusFile.Text = mode.Length == 0
                 ? (source == null ? L10n.T("No PDF loaded") : Path.GetFileName(source))
                 : $"{L10n.T(mode)} — {L10n.T("click page to place")}";
@@ -189,11 +439,15 @@ public static class PdfEditorWindow
         void RenderOverlays()
         {
             overlayCanvas.Children.Clear();
+            ClearGuides();
+            overlayCanvas.Children.Add(guideX);
+            overlayCanvas.Children.Add(guideY);
             if (current < 0 || current >= model.Count) return;
             var page = model[current];
             if (!overlays.TryGetValue(page.SourceIndex, out var items)) return;
-            foreach (var item in items)
+            for (int index = 0; index < items.Count; index++)
             {
+                var item = items[index];
                 if (item.Kind == PdfOverlayKind.Pen)
                 {
                     var stroke = PenStroke();
@@ -212,25 +466,9 @@ public static class PdfEditorWindow
                         Stroke = item.Kind == PdfOverlayKind.Strikeout ? Brushes.Red : Brushes.DeepSkyBlue,
                         StrokeThickness = 2 * PointScale(),
                     },
-                    PdfOverlayKind.Comment => new Border
-                    {
-                        Width = item.Width * overlayCanvas.Width,
-                        Height = item.Height * overlayCanvas.Height,
-                        Background = new SolidColorBrush(Color.FromArgb(220, 255, 235, 59)),
-                        ToolTip = item.Text,
-                        Child = new TextBlock
-                        {
-                            Text = item.Text, FontFamily = new FontFamily("Arial"), FontWeight = FontWeights.Bold,
-                            FontSize = item.Height * overlayCanvas.Height * 0.25, Foreground = Brushes.Black,
-                            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3 * PointScale(), 0, 0, 0),
-                        },
-                    },
-                    PdfOverlayKind.Text or PdfOverlayKind.Signature => new TextBlock
-                    {
-                        Text = item.Text,
-                        FontSize = Math.Max(8, item.Height * overlayCanvas.Height * 0.65),
-                        Foreground = Brushes.Black,
-                    },
+                    PdfOverlayKind.Comment or PdfOverlayKind.Text or PdfOverlayKind.Signature =>
+                        PdfEditorToolbox.Annotation(item, FormatOf(item, page), overlayCanvas.Width, overlayCanvas.Height,
+                            PointScale(), activeOverlay == index && overlayMode == ""),
                     PdfOverlayKind.Image => new Border
                     {
                         Width = item.Width * overlayCanvas.Width,
@@ -250,7 +488,24 @@ public static class PdfEditorWindow
                         Background = new SolidColorBrush(Color.FromArgb(120, 255, 235, 59)),
                     },
                 };
-                element.IsHitTestVisible = false;
+                element.IsHitTestVisible = overlayMode == "" && item.Text != null;
+                if (element.IsHitTestVisible)
+                {
+                    int captured = index;
+                    element.MouseLeftButtonDown += (_, e) =>
+                    {
+                        e.Handled = true;
+                        inline.Finish(true);
+                        SelectTarget(null, captured);
+                        if (e.ClickCount == 2 && Prompt(item.Kind.ToString(), item.Text ?? "") is { } value && value != item.Text)
+                        {
+                            Snapshot();
+                            items[captured] = item with { Text = value };
+                            refreshToolbar();
+                        }
+                        RenderOverlays();
+                    };
+                }
                 Canvas.SetLeft(element, item.X * overlayCanvas.Width);
                 Canvas.SetTop(element, item.Y * overlayCanvas.Height);
                 overlayCanvas.Children.Add(element);
@@ -282,7 +537,9 @@ public static class PdfEditorWindow
         overlayCanvas.MouseLeftButtonDown += (_, e) =>
         {
             if (overlayMode == "") return;
-            var p = e.GetPosition(overlayCanvas);
+            window.Focus();
+            var p = Snap(e.GetPosition(overlayCanvas));
+            ClearGuides();
             var nx = Math.Clamp(p.X / overlayCanvas.ActualWidth, 0, 1);
             var ny = Math.Clamp(p.Y / overlayCanvas.ActualHeight, 0, 1);
             if (overlayMode == "Pen")
@@ -318,18 +575,22 @@ public static class PdfEditorWindow
                 ? Prompt(kind == PdfOverlayKind.Signature ? "Signature" : kind == PdfOverlayKind.Comment ? "Comment" : "Text")
                 : null;
             if (kind is PdfOverlayKind.Text or PdfOverlayKind.Comment or PdfOverlayKind.Signature && string.IsNullOrEmpty(text)) return;
+            Snapshot();
             var sourceIndex = model[current].SourceIndex;
             if (!overlays.TryGetValue(sourceIndex, out var items)) overlays[sourceIndex] = items = new();
             items.Add(new PdfOverlay(kind, nx, ny, kind is PdfOverlayKind.Highlight or PdfOverlayKind.Underline or PdfOverlayKind.Strikeout ? 0.18 : 0.22,
                 kind is PdfOverlayKind.Highlight or PdfOverlayKind.Underline or PdfOverlayKind.Strikeout ? 0.025 : 0.08, text, imagePath));
+            if (text != null) SelectTarget(null, items.Count - 1);
             RenderOverlays();
             if (source != null) LiveRefresh.NotifyOverlaysChanged(source);
             refreshToolbar();
             statusFile.Text = $"{L10n.T(overlayMode)} — {L10n.T("placed")}";
         };
+        overlayCanvas.MouseLeave += (_, _) => ClearGuides();
         overlayCanvas.MouseMove += (_, e) =>
         {
-            if (overlayMode != "Pen" || penStart == null) return;
+            if (overlayMode != "Pen") { Snap(e.GetPosition(overlayCanvas)); return; }
+            if (penStart == null) return;
             var p = e.GetPosition(overlayCanvas);
             activeStroke?.Points.Add(p);
             penPoints.Add((Math.Clamp(p.X / overlayCanvas.ActualWidth, 0, 1), Math.Clamp(p.Y / overlayCanvas.ActualHeight, 0, 1)));
@@ -341,6 +602,7 @@ public static class PdfEditorWindow
             overlayCanvas.ReleaseMouseCapture();
             activeStroke = null;
             if (penPoints.Count < 2) { RenderOverlays(); return; }
+            Snapshot();
             var sourceIndex = model[current].SourceIndex;
             if (!overlays.TryGetValue(sourceIndex, out var items)) overlays[sourceIndex] = items = new();
             var xs = penPoints.Select(p => p.X);
@@ -368,8 +630,8 @@ public static class PdfEditorWindow
                     Margin = new Thickness(8, 3, 8, 3),
                     Padding = new Thickness(4),
                     CornerRadius = new CornerRadius(8),
-                    Background = selected.Contains(index) ? Theme.AccentSoft : Theme.Surface,
-                    BorderBrush = selected.Contains(index) ? Theme.Accent : Theme.Hairline,
+                    Background = selected.Contains(index) ? new SolidColorBrush(Color.FromRgb(62, 29, 42)) : Theme.Surface,
+                    BorderBrush = selected.Contains(index) ? Brushes.Crimson : Theme.Hairline,
                     BorderThickness = new Thickness(selected.Contains(index) ? 2 : 1),
                     Cursor = Cursors.Hand,
                 };
@@ -377,13 +639,16 @@ public static class PdfEditorWindow
                 {
                     Height = 92,
                     Stretch = Stretch.Uniform,
-                    Source = model[index].Thumbnail,
+                    Source = model[index].Edits.Any(e => e.Removal != PdfRemoval.None) ? null : model[index].Thumbnail,
                     HorizontalAlignment = HorizontalAlignment.Center,
                 };
                 if (model[index].Rotation != 0)
                     image.LayoutTransform = new RotateTransform(model[index].Rotation);
                 var stack = new StackPanel();
-                stack.Children.Add(image);
+                if (image.Source == null && model[index].Edits.Any(e => e.Removal != PdfRemoval.None))
+                    stack.Children.Add(UI.Text(model[index].Edits.Any(e => e.Removal == PdfRemoval.Flatten)
+                        ? "Redacted · flattened" : "Redacted · removed", 12, FontWeights.Bold, Brushes.LightPink).Pad(4, 12));
+                else stack.Children.Add(image);
                 stack.Children.Add(UI.Text($"{L10n.T("Page")} {index + 1}", 10.5, FontWeights.SemiBold));
                 card.Child = stack;
                 card.MouseLeftButtonUp += (_, _) =>
@@ -397,6 +662,8 @@ public static class PdfEditorWindow
                         selected.Clear();
                         selected.Add(index);
                     }
+                    inline.Finish(true);
+                    SelectTarget();
                     current = index;
                     RenderThumbnails();
                     UpdatePreview();
@@ -409,6 +676,11 @@ public static class PdfEditorWindow
 
         async void Load(string file)
         {
+            inline.Reset();
+            history.Clear();
+            SelectTarget();
+            overlays.Clear();
+            SetOverlayMode("");
             model.Clear();
             selected.Clear();
             current = -1;
@@ -431,7 +703,9 @@ public static class PdfEditorWindow
                         var bytes = image.ToByteArray(ImageMagick.MagickFormat.Png);
                         await Application.Current.Dispatcher.InvokeAsync(() =>
                         {
-                            if (loadToken.IsCancellationRequested || i >= model.Count) return;
+                            if (loadToken.IsCancellationRequested || source != file) return;
+                            var target = model.FirstOrDefault(p => p.SourceIndex == i);
+                            if (target == null) return;
                             using var stream = new MemoryStream(bytes);
                             var bitmap = new BitmapImage();
                             bitmap.BeginInit();
@@ -439,7 +713,7 @@ public static class PdfEditorWindow
                             bitmap.CacheOption = BitmapCacheOption.OnLoad;
                             bitmap.EndInit();
                             bitmap.Freeze();
-                            model[i].Thumbnail = bitmap;
+                            target.Thumbnail = bitmap;
                             RenderThumbnails();
                             UpdatePreview();
                             refreshToolbar();
@@ -481,6 +755,7 @@ public static class PdfEditorWindow
                 return;
             }
             Snapshot();
+            SelectTarget();
             for (var i = model.Count - 1; i >= 0; i--)
                 if (selected.Contains(i)) model.RemoveAt(i);
             selected.Clear();
@@ -507,14 +782,182 @@ public static class PdfEditorWindow
             refreshToolbar();
         }
 
+        async Task<string> SavePages(string path, IReadOnlyList<PageItem> pages)
+        {
+            var slots = pages.Select(page => new PageSlot(page.SourceIndex, page.Rotation)).ToList();
+            var selectedSources = slots.Select(s => s.Source).ToHashSet();
+            var overlaySnapshot = overlays.Where(pair => selectedSources.Contains(pair.Key))
+                .ToDictionary(pair => pair.Key, pair => (IReadOnlyList<PdfOverlay>)pair.Value.ToArray());
+            var edits = pages.SelectMany(p => p.Edits).ToArray();
+            var prepared = edits.Length == 0 ? null : await Task.Run(() => PdfInlineText.Apply(path, edits));
+            var generated = await PdfOps.SaveEditor(path, slots, overlaySnapshot, new OperationContext(), prepared);
+            Log.Write($"PDF editor persisted overlays: {overlaySnapshot.Sum(pair => pair.Value.Count)}");
+            Log.Write($"PDF editor persisted inline edits: {edits.Length}");
+            return generated;
+        }
+
+        void Redact()
+        {
+            inline.Finish(true);
+            if (SelectedEdit() is not { } edit) { statusFile.Text = "Select a PDF text object first"; return; }
+            var content = new StackPanel { Margin = new Thickness(22) };
+            var dialog = new Window { Owner = window, Title = "Redact PDF text", Width = 520,
+                SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = panelBrush, Content = content };
+            dialog.Resources.MergedDictionaries.Add(theme);
+            content.Children.Add(UI.Text("Remove the entire text object?", 18, FontWeights.SemiBold, Brushes.WhiteSmoke));
+            content.Children.Add(new TextBlock { Text = edit.Value, Foreground = Brushes.WhiteSmoke,
+                Background = (Brush)theme["EditorPlate"], Padding = new Thickness(12), Margin = new Thickness(0, 14, 0, 14),
+                TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 14 });
+            content.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = silver, LineHeight = 20,
+                Text = "Remove text keeps the rest of the page editable. Black out also covers the area and flattens the page, removing selectable text.\n\nOther copies and document metadata are unaffected." });
+            var buttons = new UniformGrid { Columns = 3, Margin = new Thickness(0, 18, 0, 0) };
+            var choice = PdfRemoval.None;
+            foreach (var (label, method) in new[] { ("Cancel", PdfRemoval.None), ("Remove text", PdfRemoval.Remove),
+                ("Black out", PdfRemoval.Flatten) })
+            {
+                var option = new Button { Content = label, Margin = new Thickness(3), Height = 34, Style = actionStyle,
+                    IsCancel = method == PdfRemoval.None };
+                if (method == PdfRemoval.Flatten) option.Background = accent;
+                option.Click += (_, _) => { choice = method; dialog.Close(); };
+                buttons.Children.Add(option);
+                if (option.IsCancel) dialog.Loaded += (_, _) => option.Focus();
+            }
+            content.Children.Add(buttons);
+            dialog.ShowDialog();
+            if (choice == PdfRemoval.None) return;
+            Snapshot();
+            var page = model[current];
+            page.Edits = [.. page.Edits.Where(e => e.Run != edit.Run),
+                new(edit.Run, "", null, choice)];
+            RenderThumbnails();
+            SelectTarget();
+            UpdatePreview();
+            refreshToolbar();
+            statusFile.Text = choice == PdfRemoval.Flatten ? "Redaction pending · page will be flattened on save"
+                : "Redaction pending · text will be removed on save";
+        }
+
+        void Find()
+        {
+            inline.Finish(true);
+            if (source is not { } file || current < 0) return;
+            var panel = new StackPanel { Margin = new Thickness(18) };
+            var dialog = new Window { Title = "Find and replace", Owner = window, Width = 540, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = panelBrush, Content = panel };
+            var query = new TextBox();
+            var replacement = new TextBox();
+            dialog.Resources.MergedDictionaries.Add(theme);
+            dialog.Loaded += (_, _) => query.Focus();
+            dialog.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key != Key.Escape) return;
+                e.Handled = true;
+                dialog.Dispatcher.InvokeAsync(dialog.Close);
+            };
+            foreach (var field in new[] { query, replacement })
+            {
+                field.Height = 34;
+                field.VerticalContentAlignment = VerticalAlignment.Center;
+                field.Foreground = Brushes.WhiteSmoke;
+                field.Background = (Brush)theme["EditorPlate"];
+            }
+            var all = new CheckBox { Content = "Entire document", Foreground = silver, Height = 26,
+                VerticalContentAlignment = VerticalAlignment.Center };
+            var preview = new Button { Content = "Preview matches" };
+            var apply = new Button { Content = "Replace all", IsEnabled = false };
+            var results = new ListBox { Height = 174, Background = Theme.InputSurface, Foreground = Theme.Ink };
+            preview.Style = apply.Style = actionStyle;
+            apply.Background = accent;
+            results.BorderBrush = (Brush)theme["EditorPlate"];
+            preview.Height = apply.Height = 30;
+            var summary = UI.Text("Search within editable PDF text objects", 12, FontWeights.Normal, silver);
+            foreach (var element in new FrameworkElement[] { UI.Text("Find", 12, FontWeights.SemiBold, silver), query, UI.Text("Replace with", 12, FontWeights.SemiBold, silver),
+                replacement, all, preview, results, summary, apply })
+            {
+                element.Margin = new Thickness(0, 4, 0, 4);
+                panel.Children.Add(element);
+            }
+            var changes = new List<(PageItem Page, PdfTextEdit Edit)>();
+            int version = 0;
+            void Clear()
+            {
+                version++;
+                changes.Clear();
+                results.Items.Clear();
+                apply.IsEnabled = false;
+                summary.Text = "Preview before replacing";
+            }
+            query.TextChanged += (_, _) => Clear();
+            replacement.TextChanged += (_, _) => Clear();
+            all.Click += (_, _) => Clear();
+            preview.Click += async (_, _) =>
+            {
+                Clear();
+                var term = query.Text;
+                if (term.Length == 0) return;
+                var ticket = version;
+                var pages = all.IsChecked == true ? model.ToArray() : new[] { model[current] };
+                summary.Text = "Scanning…";
+                try
+                {
+                    foreach (var page in pages)
+                    {
+                        var runs = await Task.Run(() => PdfInlineText.Read(file, page.SourceIndex));
+                        if (version != ticket || !dialog.IsVisible) return;
+                        foreach (var run in runs)
+                        {
+                            var before = page.Edits.FirstOrDefault(e => e.Run == run) ?? new PdfTextEdit(run, run.Text);
+                            if (!before.Value.Contains(term, StringComparison.OrdinalIgnoreCase)) continue;
+                            var after = PdfInlineText.Replace(before, term, replacement.Text);
+                            results.Items.Add($"Page {model.IndexOf(page)+1}   {before.Value}  →  {after.Value}");
+                            if (before.Value != after.Value) changes.Add((page, after));
+                        }
+                    }
+                    summary.Text = $"{results.Items.Count} matching objects · {changes.Count} changes";
+                    apply.IsEnabled = changes.Count > 0;
+                }
+                catch (Exception ex) { if (ticket == version) summary.Text = ex.Message; }
+            };
+            apply.Click += (_, _) =>
+            {
+                if (source != file || changes.Any(c => !model.Contains(c.Page))) { Clear(); return; }
+                Snapshot();
+                foreach (var group in changes.GroupBy(c => c.Page))
+                {
+                    var edits = group.Key.Edits.ToDictionary(e => e.Run);
+                    foreach (var change in group) edits[change.Edit.Run] = change.Edit;
+                    group.Key.Edits = [.. edits.Values];
+                }
+                SelectTarget();
+                UpdatePreview();
+                refreshToolbar();
+                dialog.Close();
+            };
+            dialog.ShowDialog();
+        }
+
+        bool Preflight(IReadOnlyList<PageItem> pages)
+        {
+            var warnings = pages.SelectMany(p => p.Edits).SelectMany(e =>
+                PdfInlineText.Preflight(e.Value, e.Effective, e.Format == null ? e.Run.FontName : null))
+                .Concat(pages.SelectMany(p => overlays.TryGetValue(p.SourceIndex, out var list)
+                    ? list.Where(o => o.Text != null).SelectMany(o => PdfInlineText.Preflight(o.Text!, FormatOf(o, p)))
+                    : Enumerable.Empty<string>())).Distinct().ToArray();
+            return warnings.Length == 0 || MessageBox.Show(window, string.Join("\n", warnings) + "\n\nContinue saving?",
+                "PDF preflight", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK;
+        }
+
         async void Save(bool export)
         {
+            inline.Finish(true);
             if (model.Count == 0 || source == null)
             {
                 statusFile.Text = L10n.T("No PDF loaded");
                 Log.Write("PDF editor save skipped: no source or pages");
                 return;
             }
+            if (!Preflight(model)) return;
             var dialog = new SaveFileDialog
             {
                 Title = L10n.T(export ? "Export PDF" : "Save PDF"),
@@ -525,10 +968,7 @@ public static class PdfEditorWindow
             statusFile.Text = L10n.T("Saving PDF...");
             try
             {
-                var slots = model.Select(page => new PageSlot(page.SourceIndex, page.Rotation)).ToList();
-                var overlaySnapshot = overlays.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<PdfOverlay>)pair.Value);
-                var generated = await PdfOps.SaveEditor(source, slots, overlaySnapshot, new OperationContext());
-                Log.Write($"PDF editor persisted overlays: {overlaySnapshot.Sum(pair => pair.Value.Count)}");
+                var generated = await SavePages(source, model);
                 await Task.Run(() => File.Copy(generated, dialog.FileName, true));
                 statusFile.Text = L10n.T("PDF saved");
                 Log.Write($"PDF editor saved: {dialog.FileName}");
@@ -564,6 +1004,7 @@ public static class PdfEditorWindow
 
         async Task ExtractSelected(string file, IReadOnlyList<PageItem> pages)
         {
+            if (!Preflight(pages)) return;
             var dialog = new SaveFileDialog
             {
                 Title = L10n.T("Extract pages"),
@@ -573,9 +1014,7 @@ public static class PdfEditorWindow
             if (dialog.ShowDialog(window) != true) return;
             try
             {
-                var slots = pages.Select(page => new PageSlot(page.SourceIndex, page.Rotation)).ToList();
-                await PdfOps.Organize(file, slots, false, new OperationContext());
-                var generated = Output.PathFor(file, "pdf", "organized");
+                var generated = await SavePages(file, pages);
                 await Task.Run(() => File.Copy(generated, dialog.FileName, true));
             }
             catch (Exception e)
@@ -605,10 +1044,10 @@ public static class PdfEditorWindow
                 Margin = new Thickness(2, 0, 2, 0),
                 ToolTip = L10n.T(help),
                 Cursor = Cursors.Hand,
-                Style = UI.ButtonStyle(false, true),
+                Style = actionStyle,
                 Foreground = Theme.Ink,
             };
-            button.Click += (_, _) => action();
+            button.Click += (_, _) => { inline.Finish(true); action(); };
             return button;
         }
 
@@ -617,60 +1056,35 @@ public static class PdfEditorWindow
             Text = glyph,
             FontFamily = new FontFamily("Segoe MDL2 Assets"),
             FontSize = 15,
-            Foreground = Theme.Ink,
+            Foreground = Brushes.Gainsboro,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Height = 38, VerticalAlignment = VerticalAlignment.Center };
-        var undoButton = ToolbarButton(ToolGlyph("\uE7A7"), () =>
-        {
-            if (undo.Count == 0) return;
-            redo.Push(model.Select(page => new PageItem { SourceIndex = page.SourceIndex, Rotation = page.Rotation, Thumbnail = page.Thumbnail }).ToList());
-            model.Clear();
-            model.AddRange(undo.Pop());
-            selected.Clear();
-            current = model.Count == 0 ? -1 : Math.Min(current, model.Count - 1);
-            if (current >= 0) selected.Add(current);
-            RenderThumbnails();
-            UpdatePreview();
-            refreshToolbar();
-        }, "Undo / Reset");
+        var pageActions = new WrapPanel { Width = 164 };
+        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Height = 46, VerticalAlignment = VerticalAlignment.Center };
+        var undoButton = ToolbarButton(ToolGlyph("\uE7A7"), () => Restore(false), "Undo (Ctrl+Z)");
         toolbar.Children.Add(undoButton);
-        var redoButton = ToolbarButton(ToolGlyph("\uE7A6"), () =>
-        {
-            if (redo.Count == 0) return;
-            undo.Push(model.Select(page => new PageItem { SourceIndex = page.SourceIndex, Rotation = page.Rotation, Thumbnail = page.Thumbnail }).ToList());
-            model.Clear();
-            model.AddRange(redo.Pop());
-            selected.Clear();
-            current = model.Count == 0 ? -1 : Math.Min(current, model.Count - 1);
-            if (current >= 0) selected.Add(current);
-            RenderThumbnails();
-            UpdatePreview();
-            refreshToolbar();
-        }, "Redo");
+        var redoButton = ToolbarButton(ToolGlyph("\uE7A6"), () => Restore(true), "Redo (Ctrl+Y)");
         toolbar.Children.Add(redoButton);
         toolbar.Children.Add(new Border { Width = 1, Height = 22, Background = Theme.Hairline, Margin = new Thickness(5, 0, 5, 0) });
-        var rotateLeft = ToolbarButton(ToolGlyph("\uE7AD"), () => Rotate(270), "Rotate 90 degrees counter-clockwise");
-        var rotate180 = ToolbarButton(ToolGlyph("180"), () => Rotate(180), "Rotate 180 degrees");
-        var rotateRight = ToolbarButton(ToolGlyph("\uE7AD"), () => Rotate(90), "Rotate 90 degrees clockwise");
-        toolbar.Children.Add(rotateLeft);
-        toolbar.Children.Add(rotate180);
-        toolbar.Children.Add(rotateRight);
-        toolbar.Children.Add(new Border { Width = 1, Height = 22, Background = Theme.Hairline, Margin = new Thickness(5, 0, 5, 0) });
+        var rotateLeft = ToolbarButton(UI.Text("↶", 19, FontWeights.Normal, Brushes.WhiteSmoke), () => Rotate(270), "Rotate 90 degrees counter-clockwise");
+        var rotate180 = ToolbarButton(UI.Text("180°", 11, FontWeights.Normal, Brushes.Silver), () => Rotate(180), "Rotate 180 degrees");
+        var rotateRight = ToolbarButton(UI.Text("↷", 19, FontWeights.Normal, Brushes.WhiteSmoke), () => Rotate(90), "Rotate 90 degrees clockwise");
+        pageActions.Children.Add(rotateLeft);
+        pageActions.Children.Add(rotate180);
+        pageActions.Children.Add(rotateRight);
         var moveUp = ToolbarButton(ToolGlyph("\uE70E"), () => Move(-1), "Move page up");
         var moveDown = ToolbarButton(ToolGlyph("\uE70D"), () => Move(1), "Move page down");
         var delete = ToolbarButton(ToolGlyph("\uE74D"), () => Delete(), "Delete selected pages");
-        toolbar.Children.Add(moveUp);
-        toolbar.Children.Add(moveDown);
-        toolbar.Children.Add(delete);
-        toolbar.Children.Add(new Border { Width = 1, Height = 22, Background = Theme.Hairline, Margin = new Thickness(5, 0, 5, 0) });
+        pageActions.Children.Add(moveUp);
+        pageActions.Children.Add(moveDown);
+        pageActions.Children.Add(delete);
         var zoomOut = ToolbarButton(ToolGlyph("\uE71F"), () => SetZoom(zoom - 25), "Zoom out");
         var zoomIn = ToolbarButton(ToolGlyph("\uE8A3"), () => SetZoom(zoom + 25), "Zoom in");
         toolbar.Children.Add(zoomOut);
         toolbar.Children.Add(toolbarZoom.Pad(4, 0));
         toolbar.Children.Add(zoomIn);
-        var fit = ToolbarButton(ToolGlyph("⊙"), () =>
+        var fit = ToolbarButton(UI.Text("Fit", 11, FontWeights.Normal, Brushes.Silver), () =>
         {
             if (current < 0 || current >= model.Count || model[current].Thumbnail == null) return;
             fitWidth = true;
@@ -681,19 +1095,12 @@ public static class PdfEditorWindow
         var save = ToolbarButton(ToolGlyph("\uE74E"), () => Save(false), "Save PDF");
         var export = ToolbarButton(ToolGlyph("\uEDE1"), () => Save(true), "Export PDF");
         toolbar.Children.Add(save);
+        export.Content = "Export";
+        export.Width = 65;
         toolbar.Children.Add(export);
 
         toolbar.Children.Add(new Border { Width = 1, Height = 22, Background = Theme.Hairline, Margin = new Thickness(5, 0, 5, 0) });
-        toolbar.Children.Add(ToolbarButton(ToolGlyph("\uE8D4"), () => SetOverlayMode("Highlight"), "Highlight"));
-        toolbar.Children.Add(ToolbarButton(ToolGlyph("\uE8A4"), () => SetOverlayMode("Underline"), "Underline"));
-        toolbar.Children.Add(ToolbarButton(ToolGlyph("\uE8A5"), () => SetOverlayMode("Strikeout"), "Strikeout"));
-        toolbar.Children.Add(ToolbarButton(ToolGlyph("\uE90A"), () => SetOverlayMode("Comment"), "Comment"));
-        toolbar.Children.Add(ToolbarButton(ToolGlyph("\uED0C"), () => SetOverlayMode("Text"), "Text box"));
-        toolbar.Children.Add(ToolbarButton(ToolGlyph("\uEE56"), () => SetOverlayMode("Pen"), "Freehand pen"));
-        toolbar.Children.Add(ToolbarButton(ToolGlyph("\uEB9F"), () => SetOverlayMode("Image"), "Insert image"));
-        toolbar.Children.Add(ToolbarButton(ToolGlyph("\uE8D1"), () => SetOverlayMode("Signature"), "Type or draw signature"));
-        toolbar.Children.Add(new Border { Width = 1, Height = 22, Background = Theme.Hairline, Margin = new Thickness(5, 0, 5, 0) });
-        toolbar.Children.Add(ToolbarButton(ToolGlyph("\uECCD"), () =>
+        pageActions.Children.Add(ToolbarButton(ToolGlyph("\uECCD"), () =>
         {
             var dialog = new OpenFileDialog
             {
@@ -704,7 +1111,7 @@ public static class PdfEditorWindow
             if (dialog.ShowDialog(window) != true) return;
             _ = MergeFiles([source!, .. dialog.FileNames]);
         }, "Merge PDFs"));
-        toolbar.Children.Add(ToolbarButton(ToolGlyph("\uEBD2"), () =>
+        pageActions.Children.Add(ToolbarButton(ToolGlyph("\uEBD2"), () =>
         {
             if (source == null || selected.Count == 0) return;
             _ = ExtractSelected(source, selected.OrderBy(i => i).Select(i => model[i]).ToList());
@@ -713,8 +1120,9 @@ public static class PdfEditorWindow
         void RefreshToolbar()
         {
             var hasSelection = selected.Count > 0;
-            undoButton.IsEnabled = undo.Count > 0;
-            redoButton.IsEnabled = redo.Count > 0;
+            SyncTools();
+            undoButton.IsEnabled = history.CanUndo;
+            redoButton.IsEnabled = history.CanRedo;
             rotateLeft.IsEnabled = hasSelection;
             rotate180.IsEnabled = hasSelection;
             rotateRight.IsEnabled = hasSelection;
@@ -727,27 +1135,103 @@ public static class PdfEditorWindow
             save.IsEnabled = model.Count > 0;
             export.IsEnabled = model.Count > 0;
         }
-        refreshToolbar = RefreshToolbar;
+        var glass = new LinearGradientBrush(Color.FromRgb(39, 40, 48), Color.FromRgb(22, 23, 30), 90);
+        toolbar.Background = glass;
+        toolbarZoom.Foreground = silver;
+        canvasScroll.Background = new SolidColorBrush(Color.FromRgb(14, 15, 20));
+        thumbnailScroll.Background = Brushes.Transparent;
+        var dock = new DockPanel();
+        var rail = new Border { Width = 190, Background = glass, Child = dock };
+        var objects = new ListBox { Height = Math.Clamp(SystemParameters.WorkArea.Height * .29, 154, 298), Margin = new Thickness(5, 0, 5, 6), Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
+        var notice = UI.Text("", 11, FontWeights.Normal, Brushes.LightPink);
+        notice.TextWrapping = TextWrapping.Wrap;
+        void DockChild(UIElement item, Dock side)
+        {
+            DockPanel.SetDock(item, side);
+            dock.Children.Add(item);
+        }
+        DockChild(UI.Text("PAGES", 11, FontWeights.Bold, silver).Pad(10, 6), Dock.Top);
+        pageActions.HorizontalAlignment = HorizontalAlignment.Center;
+        pageActions.Margin = new Thickness(0, 0, 0, 6);
+        foreach (Button action in pageActions.Children) action.Margin = new Thickness(3, 2, 3, 2);
+        DockChild(pageActions, Dock.Top);
+        ScrollViewer.SetHorizontalScrollBarVisibility(objects, ScrollBarVisibility.Disabled);
+        DockChild(objects, Dock.Bottom);
+        DockChild(notice, Dock.Bottom);
+        DockChild(UI.Text("OBJECTS", 11, FontWeights.Bold, silver).Pad(10, 6), Dock.Bottom);
+        DockChild(new Border { Height = 1, Background = Theme.Hairline }, Dock.Bottom);
+        dock.Children.Add(thumbnailScroll);
+        PdfDetection? detection = null;
+        void Objects()
+        {
+            objects.Items.Clear();
+            if (current < 0 || current >= model.Count) return;
+            var page = model[current];
+            void Row(string label, Action pick)
+            {
+                var caption = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis,
+                    FontSize = 12, Foreground = silver };
+                var item = new ListBoxItem { Content = caption, Foreground = silver, ToolTip = label };
+                item.Selected += (_, _) => { SetOverlayMode(""); pick(); RenderOverlays(); };
+                objects.Items.Add(item);
+            }
+            if (overlays.TryGetValue(page.SourceIndex, out var items))
+                for (var i = 0; i < items.Count; i++)
+                {
+                    int index = i;
+                    Row($"{items[i].Kind}   {items[i].Text}", () => SelectTarget(null, index));
+                }
+            if (detection == null) return;
+            foreach (var run in detection.Runs.Where(r => r.Page == page.SourceIndex &&
+                !page.Edits.Any(e => e.Run == r && e.Removal != PdfRemoval.None)))
+                Row(page.Edits.FirstOrDefault(e => e.Run == run)?.Value ?? run.Text, () => SelectTarget(run));
+        }
+        inline.Detected = result => { detection = result; notice.Text = result.Notice; Objects(); };
+        refreshToolbar = () => { RefreshToolbar(); Objects(); };
         RefreshToolbar();
         if (source != null) Load(source);
 
-        var rail = new Border
+        Button Command(string label, Action action)
         {
-            Width = 176,
-            BorderBrush = Theme.Hairline,
-            BorderThickness = new Thickness(0, 0, 1, 0),
-            Background = Theme.Surface,
-            Child = thumbnailScroll,
-        };
-        var workspace = new Grid { Height = 610 };
-        workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
-        workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        Grid.SetColumn(rail, 0);
-        Grid.SetColumn(canvasScroll, 1);
-        workspace.Children.Add(rail);
-        workspace.Children.Add(canvasScroll);
+            var button = new Button { Content = label, MinWidth = label.Length * 7 + 24, Height = 30, Margin = new Thickness(3, 0, 3, 0),
+                Padding = new Thickness(10, 0, 10, 0), Style = actionStyle, Foreground = silver };
+            button.Click += (_, _) => { inline.Finish(true); action(); };
+            return button;
+        }
+        void Toggle(UIElement panel) => panel.Visibility = panel.IsVisible ? Visibility.Collapsed : Visibility.Visible;
+        Button PanelButton(string title, UIElement panel)
+        {
+            var button = Command(title, () => Toggle(panel));
+            void Update()
+            {
+                bool open = panel.Visibility == Visibility.Visible;
+                button.Content = title + (open ? "  −" : "  +");
+                button.Background = open ? new SolidColorBrush(Color.FromRgb(89, 40, 58)) : (Brush)theme["EditorPlate"];
+                button.ToolTip = (open ? "Hide " : "Show ") + title;
+            }
+            panel.IsVisibleChanged += (_, _) => Update();
+            Update();
+            return button;
+        }
+        toolbar.Children.Insert(0, PanelButton("Pages", rail));
+        toolbar.Children.Remove(save);
+        save.Content = "Save";
+        save.Width = 76;
+        save.Background = new SolidColorBrush(Color.FromRgb(174, 29, 60));
+        save.Foreground = Brushes.White;
+        toolbar.Children.Insert(1, save);
+        toolbar.Children.Add(PanelButton("Toolbox", toolbox));
+        toolbar.Children.Add(Command("Enhance", Enhance));
+        toolbar.Children.Add(Command("Find / Replace", Find));
+        toolbar.Children.Add(Command("Redact", Redact));
+        var body = new DockPanel();
+        DockPanel.SetDock(toolbox, Dock.Right);
+        body.Children.Add(toolbox);
+        DockPanel.SetDock(rail, Dock.Left);
+        body.Children.Add(rail);
+        body.Children.Add(canvasScroll);
 
-        var statusBar = new Grid { Height = 30 };
+        var statusBar = new Grid { Height = 32, Background = panelBrush };
         statusBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         statusBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         statusBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -772,15 +1256,21 @@ public static class PdfEditorWindow
         statusBar.Children.Add(zoomSeparator);
         statusBar.Children.Add(statusZoom);
 
-        var root = new Grid();
+        var root = new Grid { SnapsToDevicePixels = true, UseLayoutRounding = true };
+        root.Resources.MergedDictionaries.Add(theme);
+        statusFile.TextAlignment = TextAlignment.Left;
+        statusFile.TextTrimming = TextTrimming.CharacterEllipsis;
+        statusFile.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var commands = new ScrollViewer { Content = toolbar, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(610) });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(Math.Clamp(SystemParameters.WorkArea.Height - 230, 440, 705)) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Grid.SetRow(toolbar, 0);
-        Grid.SetRow(workspace, 1);
+        Grid.SetRow(commands, 0);
+        Grid.SetRow(body, 1);
         Grid.SetRow(statusBar, 2);
-        root.Children.Add(toolbar);
-        root.Children.Add(workspace);
+        root.Children.Add(commands);
+        root.Children.Add(body);
         root.Children.Add(statusBar);
         window.Body = root;
         UpdateStatus();
