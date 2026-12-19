@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -65,6 +66,7 @@ class MainActivity : ComponentActivity() {
         if (uris.isEmpty()) return
         val intent = Intent(this, WheelActivity::class.java)
             .setAction(Intent.ACTION_SEND_MULTIPLE)
+            .putExtra(WheelActivity.FROM_HOME, true)
             .setType("*/*")
             .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -84,10 +86,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Home(onFiles: (List<Uri>) -> Unit, onLanguage: (String) -> Unit) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { onFiles(it) }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val pdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) context.startActivity(Intent(context, com.motalim.adawat.pdf.PdfActivity::class.java).setData(uri))
-    }
     val sample = remember { Catalog.forMode(WheelMode.Convert, listOf(File("photo.heic"))) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(
@@ -96,23 +94,22 @@ private fun Home(onFiles: (List<Uri>) -> Unit, onLanguage: (String) -> Unit) {
         ) {
             Text(L10n.t("Adawat"), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
             Spacer(Modifier.height(6.dp))
-            Text(L10n.t("Share any file to Adawat"), style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
+            Text(L10n.t("Share any file to Adawat"), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(18.dp))
-            Wheel(sample, L10n.upper(L10n.t("Convert")), size = 260.dp, enabled = false, initiallyHovered = 1)
+            Box(Modifier.clip(CircleShape).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { picker.launch(arrayOf("*/*")) }) {
+                Wheel(sample, L10n.upper(L10n.t("Convert")), size = 260.dp, enabled = false, initiallyHovered = 1)
+            }
             Spacer(Modifier.height(20.dp))
             Button(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) {
                 Text(L10n.t("Choose Files"), fontSize = 16.sp)
             }
             Spacer(Modifier.height(24.dp))
-            Button(onClick = { pdf.launch(arrayOf("application/pdf")) }, modifier = Modifier.fillMaxWidth()) {
-                Text("PDF Editor")
-            }
             Step(1, "Share any file to Adawat", "In any app, tap Share and choose Adawat. Or open a file with Adawat.")
             Step(2, "Pick Convert, Tools or Actions", "Tap the label in the middle, or the tabs under the wheel.")
             Step(3, "Tap a petal, or slide your finger to it and let go", "Results are saved in an Adawat folder in Pictures, Movies, Music or Download.")
             Spacer(Modifier.height(12.dp))
             Text(L10n.t("Everything happens on this phone. No file leaves it unless you share it."),
-                 style = MaterialTheme.typography.bodySmall, color = Look.Muted)
+                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(24.dp))
             LanguagePicker(onLanguage)
         }
@@ -128,7 +125,7 @@ private fun Step(number: Int, title: String, body: String) {
         Spacer(Modifier.width(12.dp))
         Column {
             Text(L10n.t(title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-            Text(L10n.t(body), style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+            Text(L10n.t(body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -138,15 +135,15 @@ private fun LanguagePicker(onLanguage: (String) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val current = Settings.language(context)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(L10n.t("Language"), style = MaterialTheme.typography.labelLarge, color = Look.Muted)
+        Text(L10n.t("Language"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.clip(RoundedCornerShape(50)).background(Color(0x14000000)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).clip(RoundedCornerShape(50)).background(Color(0x14000000)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             listOf("system" to L10n.t("System"), "ar" to "العربية", "en" to "English").forEach { (value, title) ->
                 val selected = value == current
                 Text(
                     title, color = if (selected) Color.White else MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.clip(RoundedCornerShape(50)).background(if (selected) Look.Accent else Color.Transparent)
-                        .clickable { onLanguage(value) }.padding(horizontal = 14.dp, vertical = 8.dp),
+                        .clickable { onLanguage(value) }.padding(horizontal = 14.dp, vertical = 14.dp),
                 )
             }
         }

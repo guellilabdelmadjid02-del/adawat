@@ -117,6 +117,10 @@ object Catalog {
     private fun tool(id: String, title: String, short: String?, icon: Char, run: OperationWork, window: String? = null,
                      producesFiles: Boolean = true) = Operation(id, title, icon, run, short = short, window = window, producesFiles = producesFiles)
 
+    const val PDF_EDITOR = "pdf.editor"
+    fun editorSource(files: List<File>): File? =
+        files.firstOrNull()?.takeIf { files.all { file -> file.extension.equals("pdf", true) && file.isFile } }
+
     private fun tools(files: List<File>): List<Operation> {
         val kinds = files.kinds()
         val single = files.size == 1
@@ -141,6 +145,10 @@ object Catalog {
         }
 
         if (kinds == setOf(FileKind.Pdf)) {
+            if (editorSource(files) != null) {
+                ops += tool(PDF_EDITOR, "PDF Editor", "PDF Editor", Icons.Pdf,
+                    { _, _ -> error("PDF Editor requires its activity") }, "pdf-editor", producesFiles = false)
+            }
             ops += tool("pdf.compress", "Compress", null, Icons.Compress, { f, c -> PdfOps.compress(f, c) })
             ops += tool("pdf.metadata", "Remove Metadata", "Metadata", Icons.Metadata, PdfOps::stripMetadata)
             ops += if (single) tool("pdf.organize", "Organize Pages", "Organize", Icons.Organize, PdfOps::organize, "organize")

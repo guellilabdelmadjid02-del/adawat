@@ -25,6 +25,7 @@ import com.motalim.adawat.ops.Images
 import com.motalim.adawat.work.Outputs
 import java.io.File
 import java.io.FileOutputStream
+import kotlinx.coroutines.ensureActive
 
 /** The actions wheel, done the Android way: the share sheet, "Open with", the clipboard, a chosen folder and the print dialog. */
 object Actions {
@@ -75,20 +76,33 @@ object Actions {
     }
 
     /** Copies the files into a folder the person picked. */
-    fun saveToTree(context: Context, tree: Uri, files: List<File>) {
+    suspend fun saveToTree(context: Context, tree: Uri, files: List<File>): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val resolver = context.contentResolver
         val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         var saved = 0
         for (file in files) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             runCatching {
-                val document = DocumentsContract.createDocument(resolver, parent, Outputs.mime(file), file.name) ?: return@runCatching
-                resolver.openOutputStream(document)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
-                saved++
+                val document = DocumentsContract.createDocument(resolver, parent, Outputs.mime(file), file.name)
+                    ?: return@runCatching
+                try {
+                    requireNotNull(resolver.openOutputStream(document)).use { out ->
+                        file.inputStream().use { it.copyTo(out) }
+                    }
+                    saved++
+                } catch (error: Exception) {
+                    // Only remove the incomplete document created in this iteration.
+                    runCatching { DocumentsContract.deleteDocument(resolver, document) }
+                    throw error
+                }
             }
         }
         val folder = tree.lastPathSegment?.substringAfterLast(':')?.ifEmpty { null } ?: "…"
-        Toast.makeText(context, if (saved == 1) L10n.t("Saved to {1}").replace("{1}", folder)
-                                else L10n.t("Saved {1} files to {2}").replace("{1}", saved.toString()).replace("{2}", folder), Toast.LENGTH_SHORT).show()
+        when {
+            saved != files.size -> L10n.t("Saved {1} of {2} files").replace("{1}", saved.toString()).replace("{2}", files.size.toString())
+            saved == 1 -> L10n.t("Saved to {1}").replace("{1}", folder)
+            else -> L10n.t("Saved {1} files to {2}").replace("{1}", saved.toString()).replace("{2}", folder)
+        }
     }
 
     fun print(activity: Activity, files: List<File>) {

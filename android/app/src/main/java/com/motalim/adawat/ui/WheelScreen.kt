@@ -1,21 +1,23 @@
 package com.motalim.adawat.ui
 
 import android.app.Activity
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfRenderer
 import android.media.MediaMetadataRetriever
 import android.os.ParcelFileDescriptor
 import android.text.format.DateUtils
 import android.text.format.Formatter
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -86,38 +88,44 @@ fun modeTitle(mode: WheelMode) = when (mode) {
 }
 
 @Composable
-fun WheelScreen(model: WheelModel, onRun: (Operation, Map<String, String>) -> Unit, onDismiss: () -> Unit) {
+fun WheelScreen(model: WheelModel, fromHome: Boolean, onRun: (Operation, Map<String, String>) -> Unit, onDismiss: () -> Unit) {
     val files by model.files.collectAsState()
     val failed by model.failed.collectAsState()
     val mode by model.mode.collectAsState()
     val jobId by model.job.collectAsState()
-    val jobs by Jobs.all.collectAsState()
-    var details by remember { mutableStateOf(false) }
-    var choosing by remember { mutableStateOf<Operation?>(null) }
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    val scrim by animateFloatAsState(if (shown) 0.42f else 0f, tween(180), label = "scrim")
-    val job = jobId?.let { jobs[it] }
+
+    var details by rememberSaveable(files) { mutableStateOf(false) }
+    var choice by rememberSaveable(files) { mutableStateOf<String?>(null) }
+    val choosing = remember(choice, files) {
+        choice?.let { id -> files?.let { Catalog.find(id, it) } }
+    }
+    val job = jobId?.let { Jobs.all.collectAsState().value[it] }
     // Back from a tool's screen returns to the wheel, rather than closing everything.
-    androidx.activity.compose.BackHandler(enabled = (choosing != null || details) && jobId == null) { choosing = null; details = false }
+    androidx.activity.compose.BackHandler(enabled = (choosing != null || details) && jobId == null) { choice = null; details = false }
     val testOpen by model.testOpen.collectAsState()
     LaunchedEffect(files, testOpen) {
         val staged = files ?: return@LaunchedEffect
         val id = testOpen ?: return@LaunchedEffect
-        choosing = Catalog.find(id, staged)
+        Catalog.find(id, staged)?.let {
+            if (id == Catalog.PDF_EDITOR) onRun(it, emptyMap()) else choice = id
+        }
         model.testOpen.value = null
     }
-    val busy = job != null && !job.finished
+    val saving by model.saving.collectAsState()
+    val savedMessage by model.savedMessage.collectAsState()
+    val busy = saving || (job != null && !job.finished)
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = scrim))
+            .background(if (fromHome) Color(0xff07090f) else Color.Black.copy(alpha = .54f))
             .clickable(remember { MutableInteractionSource() }, indication = null) { if (!busy) onDismiss() }
             .systemBarsPadding(),
         contentAlignment = Alignment.Center,
     ) {
         val state = when {
+            saving -> "saving"
+            savedMessage != null -> "saved"
             failed -> "failed"
             files == null -> "loading"
             jobId != null -> "job"
@@ -126,44 +134,63 @@ fun WheelScreen(model: WheelModel, onRun: (Operation, Map<String, String>) -> Un
             choosing != null -> "options"
             else -> "wheel"
         }
-        AnimatedContent(state, transitionSpec = { ((fadeIn(tween(160)) + scaleIn(initialScale = 0.96f)) togetherWith fadeOut(tween(100))).using(SizeTransform(clip = false)) }, label = "screen") { current ->
-            when (current) {
-                "failed" -> Card { Message(L10n.t("These files could not be opened."), onDismiss) }
-                "loading" -> Pill {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Look.Accent)
+        when (state) {
+            "saving" -> Pill { Text(L10n.t("Working…"), color = Look.WheelInk) }
+            "saved" -> Card { Message(savedMessage.orEmpty(), onDismiss) }
+            "failed" -> Card { Message(L10n.t("These files could not be opened."), onDismiss) }
+            "loading" -> {
+                var delayed by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) { kotlinx.coroutines.delay(200); delayed = true }
+                if (delayed) Pill {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFFFF87A1))
                     Spacer(Modifier.width(10.dp))
-                    Text(L10n.t("Preparing files…"), color = Look.Ink, style = MaterialTheme.typography.bodyMedium)
+                    Text(L10n.t("Preparing files…"), color = Look.WheelInk, style = MaterialTheme.typography.bodyMedium)
                 }
-                "job" -> job?.let { JobCard(it, onDismiss) }
-                "details" -> files?.let { DetailsCard(it) { details = false } }
-                "editor" -> files?.let { staged -> choosing?.let { op -> EditorHost(op, staged, onRun = { onRun(op, it) }, onBack = { choosing = null }) } }
-                "options" -> files?.let { staged -> choosing?.let { op -> OptionsCard(op, staged, onRun = { onRun(op, it) }, onBack = { choosing = null }) } }
-                else -> files?.let { staged ->
-                    val operations = remember(mode, staged) { Catalog.forMode(mode, staged) }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        FileChip(staged)
-                        if (staged.singleOrNull()?.extension.equals("pdf", true)) {
-                            val context = androidx.compose.ui.platform.LocalContext.current
-                            androidx.compose.material3.Button(onClick = {
-                                context.startActivity(android.content.Intent(context, com.motalim.adawat.pdf.PdfActivity::class.java)
-                                    .putExtra("staged", staged.single().absolutePath))
-                            }) { Text("PDF Editor") }
-                        }
-                        Spacer(Modifier.height(18.dp))
+            }
+            "job" -> if (job != null) JobCard(job, onDismiss) else Card { Message(L10n.t("Cancelled"), onDismiss) }
+            "details" -> files?.let { DetailsCard(it) { details = false } }
+            "editor" -> files?.let { staged -> choosing?.let { op -> EditorHost(op, staged, onRun = { onRun(op, it) }, onBack = { choice = null }) } }
+            "options" -> files?.let { staged -> choosing?.let { op -> OptionsCard(op, staged, onRun = { onRun(op, it) }, onBack = { choice = null }) } }
+            else -> files?.let { staged ->
+                val catalog = remember(staged) { mutableMapOf<WheelMode, List<Operation>>() }
+                val operations = catalog.getOrPut(mode) { Catalog.forMode(mode, staged) }
+                BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val wide = maxWidth >= 620.dp && maxHeight < 500.dp
+                    val diameter = if (wide) minOf(maxHeight, maxWidth * .49f, 368.dp)
+                        else minOf(maxWidth, (maxHeight - 136.dp).coerceAtLeast(148.dp), 356.dp)
+                    val radial: @Composable () -> Unit = {
                         Wheel(
                             operations = operations,
-                            centerText = if (operations.isEmpty()) L10n.upper(L10n.t("NO OPTIONS")) else L10n.upper(L10n.t(modeTitle(mode))),
+                            size = diameter,
+                            centerText = L10n.upper(L10n.t(if (operations.isEmpty()) "NO OPTIONS" else modeTitle(mode))),
                             onChoose = {
                                 when {
                                     it.id == "action.details" -> details = true
-                                    it.window in optionScreens || it.window in editorScreens -> choosing = it
+                                    it.window in optionScreens || it.window in editorScreens -> choice = it.id
                                     else -> onRun(it, emptyMap())
                                 }
                             },
-                            onCenter = { model.mode.value = WheelMode.entries[(mode.ordinal + 1) % 3] },
+                            onCenter = { model.mode.value = mode.nextMode() },
                         )
-                        Spacer(Modifier.height(18.dp))
-                        ModeTabs(mode) { model.mode.value = it }
+                    }
+                    if (wide) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            radial()
+                            Column(Modifier.widthIn(max = this@BoxWithConstraints.maxWidth - diameter - 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                FileChip(staged)
+                                Spacer(Modifier.height(16.dp))
+                                ModeTabs(mode) { model.mode.value = it }
+                            }
+                        }
+                    } else {
+                        Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                            FileChip(staged)
+                            Spacer(Modifier.height(8.dp))
+                            radial()
+                            Spacer(Modifier.height(8.dp))
+                            ModeTabs(mode) { model.mode.value = it }
+                        }
                     }
                 }
             }
@@ -171,13 +198,16 @@ fun WheelScreen(model: WheelModel, onRun: (Operation, Map<String, String>) -> Un
     }
 }
 
+private fun WheelMode.nextMode() = WheelMode.entries[(ordinal + 1) % WheelMode.entries.size]
+
 @Composable
-private fun Pill(content: @Composable () -> Unit) {
+private fun Pill(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     Row(
         Modifier
             .shadow(8.dp, RoundedCornerShape(50))
             .clip(RoundedCornerShape(50))
-            .background(Color(0xF7FFFFFF))
+            .background(Look.WheelSurface)
+            .pointerInput(Unit) { detectTapGestures {} }
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) { content() }
@@ -189,7 +219,7 @@ private fun Card(content: @Composable () -> Unit) {
         modifier = Modifier.widthIn(max = 340.dp).padding(horizontal = 24.dp)
             .clickable(remember { MutableInteractionSource() }, indication = null) {},
         shape = RoundedCornerShape(24.dp), color = Color(0xFCFFFFFF), shadowElevation = 12.dp,
-    ) { Column(Modifier.padding(22.dp)) { content() } }
+    ) { Column(Modifier.verticalScroll(rememberScrollState()).padding(22.dp)) { content() } }
 }
 
 @Composable
@@ -213,15 +243,15 @@ private fun FileChip(files: List<File>) {
     val context = LocalContext.current
     val total = remember(files) { files.sumOf { it.length() } }
     Pill {
-        Text(iconText(kindIcon(files)), fontFamily = Look.Icons, fontSize = 18.sp, color = Look.Accent)
+        Text(iconText(kindIcon(files)), fontFamily = Look.Icons, fontSize = 18.sp, color = Color(0xFFFF87A1))
         Spacer(Modifier.width(8.dp))
         Text(
             if (files.size == 1) files[0].name else L10n.t("{1} files").replace("{1}", files.size.toString()),
-            color = Look.Ink, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
-            maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.widthIn(max = 220.dp),
+            color = Look.WheelInk, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+            maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f, fill = false).widthIn(max = 220.dp),
         )
         Spacer(Modifier.width(8.dp))
-        Text("\u2066" + Formatter.formatShortFileSize(context, total) + "\u2069", color = Look.Muted, style = MaterialTheme.typography.bodySmall)
+        Text("\u2066" + Formatter.formatShortFileSize(context, total) + "\u2069", color = Color(0xFFBCC2D0), style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -231,21 +261,24 @@ private fun ModeTabs(mode: WheelMode, onSelect: (WheelMode) -> Unit) {
         Modifier
             .shadow(8.dp, RoundedCornerShape(50))
             .clip(RoundedCornerShape(50))
-            .background(Color(0xF7FFFFFF))
-            .padding(4.dp),
+            .background(Look.WheelSurface)
+            .horizontalScroll(rememberScrollState()).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         WheelMode.entries.forEach { entry ->
-            val selected = entry == mode
+            val active = entry == mode
             Text(
                 L10n.t(modeTitle(entry)),
-                color = if (selected) Color.White else Look.Ink,
+                color = if (active) Color.White else Look.WheelInk,
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(if (selected) Look.Accent else Color.Transparent)
-                    .clickable { onSelect(entry) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .background(if (active) Look.Accent else Color.Transparent)
+                    .semantics { selected = active }
+                    .clickable(remember { MutableInteractionSource() }, indication = null) { onSelect(entry) }
+                    .sizeIn(minWidth = 68.dp, minHeight = 48.dp)
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                textAlign = TextAlign.Center, maxLines = 1,
             )
         }
     }

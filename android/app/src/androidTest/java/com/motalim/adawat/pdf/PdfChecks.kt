@@ -52,7 +52,9 @@ class PdfChecks:Instrumentation(){
             val spans=PdfEngine.open(src).use { Inline.detect(it,0).spans }
             check(spans.size==3 && spans[0].baseline==56f)
             log.appendLine("PASS detection")
-            if(mode=="reopen"){
+            if(mode=="wheel"){
+                verifyWheel(src)
+            }else if(mode=="reopen"){
                 val saved=file("arabic-vector.pdf")
                 val reopened=PdfEngine.open(saved).use {Inline.detect(it,0).spans}
                 audit(saved,reopened)
@@ -319,6 +321,76 @@ class PdfChecks:Instrumentation(){
         Thread.sleep(5000)
         swipe(if(mode=="old")485f else 213f)
         capture("format")
+    }
+
+    // Isolated portrait fixture, same 840 x 1680 / 320 dpi viewport as touch().
+    private fun verifyWheel(src:File){
+        val intent=Intent(targetContext,com.motalim.adawat.WheelActivity::class.java)
+            .setAction(Intent.ACTION_VIEW).setDataAndType(android.net.Uri.fromFile(src),"application/pdf")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val wheel=startActivitySync(intent) as com.motalim.adawat.WheelActivity
+        lateinit var model:com.motalim.adawat.WheelModel
+        runOnMainSync {model=ViewModelProvider(wheel)[com.motalim.adawat.WheelModel::class.java]}
+        fun expect(ready:()->Boolean){
+            repeat(100){ if(ready())return; Thread.sleep(100) }
+            check(ready())
+        }
+        fun pointer(action:Int,y:Float,start:Long){
+            val event=android.view.MotionEvent.obtain(start,android.os.SystemClock.uptimeMillis(),action,420f,y,0)
+            event.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+            try {sendPointerSync(event)} finally {event.recycle()}
+        }
+        fun tap(y:Float){
+            val start=android.os.SystemClock.uptimeMillis()
+            pointer(0,y,start)
+            pointer(1,y,start)
+            waitForIdleSync()
+        }
+        fun capture(name:String):Bitmap {
+            val bmp=requireNotNull(uiAutomation.takeScreenshot())
+            file("wheel-"+name+".png").outputStream().use {bmp.compress(Bitmap.CompressFormat.PNG,100,it)}
+            val crop=Bitmap.createBitmap(bmp,340,1220,160,120)
+            bmp.recycle()
+            return crop
+        }
+        expect {model.files.value!=null}
+        Thread.sleep(1200)
+        tap(1280f)
+        expect {model.mode.value==com.motalim.adawat.core.WheelMode.Tools}
+        Thread.sleep(600)
+        val active=capture("tools")
+        val start=android.os.SystemClock.uptimeMillis()
+        pointer(0,1280f,start)
+        Thread.sleep(160)
+        check(active.sameAs(capture("held")))
+        pointer(1,1280f,start)
+        log.appendLine("PASS stable Tools tab during held press")
+        repeat(6){tap(852f)}
+        expect {model.mode.value==com.motalim.adawat.core.WheelMode.Tools}
+        val staged=model.files.value!!.single()
+        repeat(2){i->
+            val monitor=addMonitor(PdfActivity::class.java.name,null,false)
+            val time=android.os.SystemClock.uptimeMillis()
+            pointer(0,if(i==0)852f else 650f,time)
+            pointer(2,650f,time)
+            Thread.sleep(350)
+            capture("active-"+i)
+            pointer(1,650f,time)
+            val editor=requireNotNull(waitForMonitorWithTimeout(monitor,12000)) as PdfActivity
+            lateinit var session:Session
+            runOnMainSync {session=ViewModelProvider(editor)[Session::class.java]}
+            expect {session.book!=null}
+            check(session.source==staged)
+            Thread.sleep(1000)
+            capture("editor-"+i)
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            expect {editor.isDestroyed && wheel.hasWindowFocus() && !model.awaitingResult}
+            check(!wheel.isFinishing && model.mode.value==com.motalim.adawat.core.WheelMode.Tools)
+            check(model.files.value!!.single()==staged && model.job.value==null)
+            Thread.sleep(500)
+            check(active.sameAs(capture("return-"+i)))
+        }
+        log.appendLine("PASS wheel drag, tap, editor launch twice and Back to unchanged Tools")
     }
 
     private fun audit(src:File,spans:List<Span>){

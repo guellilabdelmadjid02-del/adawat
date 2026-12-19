@@ -1,5 +1,7 @@
 package com.motalim.adawat.ui.editors
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,15 +70,15 @@ fun EditorFrame(
     Column(Modifier.fillMaxSize().background(Color(0xFF111214)).systemBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text(L10n.t("Cancel"), color = Color.White) }
-            Spacer(Modifier.weight(1f))
-            Text(L10n.t(title), style = MaterialTheme.typography.titleMedium, color = Color.White)
-            Spacer(Modifier.weight(1f))
+            Text(L10n.t(title), modifier = Modifier.weight(1f), maxLines = 2,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleMedium, color = Color.White)
             Spacer(Modifier.width(72.dp))
         }
         Column(Modifier.weight(1f).fillMaxWidth(), content = content)
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            secondary?.let { (label, run) -> TextButton(onClick = run) { Text(L10n.t(label), color = Color(0xFFB9B2FF)) } }
-            Spacer(Modifier.weight(1f))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+            secondary?.let { (label, run) -> TextButton(onClick = run) { Text(L10n.t(label), color = Color(0xFFFFA2B6)) } }
             Button(onClick = onAction, enabled = enabled) { Text(L10n.t(action)) }
         }
     }

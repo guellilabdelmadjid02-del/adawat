@@ -33,7 +33,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -62,34 +64,42 @@ import java.io.File
 
 private data class Slot(val id: Int, val source: Int, val rotation: Int = 0)
 
-/** Organize Pages: page cards to drag into a new order (hold, then move), turn, copy or delete. */
+private val thumbnailDispatcher = Dispatchers.IO.limitedParallelism(2)
+
+private fun <T> withPdf(file: File, block: (PdfRenderer) -> T): T =
+    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { PdfRenderer(it).use(block) }
+
+private val slotSaver = Saver<SnapshotStateList<Slot>, IntArray>(
+    save = { slots -> slots.flatMap { listOf(it.id, it.source, it.rotation) }.toIntArray() },
+    restore = { data -> mutableStateListOf<Slot>().apply {
+        for (i in data.indices step 3) add(Slot(data[i], data[i + 1], data[i + 2]))
+    } }
+)
+
+/** Organize pages without pre-rendering the entire document. */
 @Composable
 fun OrganizeEditor(files: List<File>, onRun: (Map<String, String>) -> Unit, onBack: () -> Unit) {
     val file = files[0]
-    val count = remember(file) { runCatching { ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { PdfRenderer(it).use { r -> r.pageCount } } }.getOrDefault(0) }
-    val slots = remember { mutableStateListOf<Slot>().apply { addAll(List(count) { Slot(it, it) }) } }
-    var nextId by remember { mutableStateOf(count) }
-    var equal by remember { mutableStateOf(false) }
-    val thumbnails = remember { mutableStateMapOf<Int, Bitmap>() }
-    // Thumbnails are drawn once, in the background, page by page.
-    produceState(0, file) {
-        withContext(Dispatchers.IO) {
-            runCatching {
-                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-                    PdfRenderer(descriptor).use { renderer ->
-                        for (i in 0 until renderer.pageCount) renderer.openPage(i).use { page ->
-                            val scale = 260f / maxOf(page.width, page.height)
-                            val bitmap = Bitmap.createBitmap((page.width * scale).toInt().coerceAtLeast(1), (page.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-                            bitmap.eraseColor(AndroidColor.WHITE)
-                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            thumbnails[i] = bitmap
-                        }
-                    }
-                }
-            }
+    val pages by produceState<Int?>(null, file) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { withPdf(file) { it.pageCount } }.getOrDefault(0)
         }
     }
-    val changed = slots.map { it.source } != (0 until count).toList() || slots.any { it.rotation != 0 } || equal
+    val count = pages
+    if (count == null || count == 0) {
+        EditorFrame("Organize PDF", "Save Organized PDF", {}, onBack, enabled = false) {
+            Stage {
+                Text(L10n.t(if (count == null) "Preparing files…" else "These files could not be opened."), color = EditorText)
+            }
+        }
+        return
+    }
+    val slots = rememberSaveable(file, saver = slotSaver) {
+        mutableStateListOf<Slot>().apply { addAll(List(count) { Slot(it, it) }) }
+    }
+    var nextId by rememberSaveable(file) { mutableStateOf(count) }
+    var equal by rememberSaveable(file) { mutableStateOf(false) }
+    val changed = slots.size != count || slots.withIndex().any { (i, slot) -> slot.source != i || slot.rotation != 0 } || equal
     val grid = rememberLazyGridState()
     var dragging by remember { mutableStateOf<Int?>(null) }
     var dragOffset by remember { mutableStateOf(Offset.Zero) }
@@ -135,7 +145,21 @@ fun OrganizeEditor(files: List<File>, onRun: (Map<String, String>) -> Unit, onBa
                         }
                         .clip(RoundedCornerShape(10.dp)).background(Color.White).clickable { menu = true },
                 ) {
-                    thumbnails[slot.source]?.let {
+                    val thumb by produceState<Bitmap?>(null, file, slot.source) {
+                        value = withContext(thumbnailDispatcher) {
+                            runCatching { withPdf(file) { renderer ->
+                                renderer.openPage(slot.source).use { page ->
+                                    val scale = 260f / maxOf(page.width, page.height)
+                                    Bitmap.createBitmap((page.width * scale).toInt().coerceAtLeast(1),
+                                        (page.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888).also {
+                                        it.eraseColor(AndroidColor.WHITE)
+                                        page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                    }
+                                }
+                            } }.getOrNull()
+                        }
+                    }
+                    thumb?.let {
                         Image(it.asImageBitmap(), null, modifier = Modifier.fillMaxSize().padding(10.dp).rotate(slot.rotation.toFloat()))
                     }
                     Text("⁦${index + 1}⁩", color = Color.White, fontSize = 11.sp, modifier = Modifier.align(Alignment.TopStart).padding(6.dp)

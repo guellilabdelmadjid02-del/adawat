@@ -1,4 +1,8 @@
 {
+ "Could not start this tool.": "تعذّر تشغيل هذه الأداة.",
+ "Could not save files.": "تعذّر حفظ الملفات.",
+ "Saved {1} of {2} files": "تم حفظ {1} من أصل {2} ملفات",
+ "PDF Editor": "محرر PDF",
  "Working…": "جارٍ العمل…",
  "Cancelled": "أُلغي",
  "Done": "تم",

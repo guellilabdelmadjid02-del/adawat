@@ -99,7 +99,7 @@ object Transcoder {
                 override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
                     poll?.cancel()
                     output.delete()
-                    android.util.Log.w("Adawat", "Transformer failed (software decoders: $software)", exportException)
+                    android.util.Log.w("Adawat", "Transformer failed (software decoders: $software)")
                     val decoding = exportException.errorCode in setOf(ExportException.ERROR_CODE_DECODING_FAILED, ExportException.ERROR_CODE_DECODER_INIT_FAILED)
                     if (continuation.isActive) continuation.resumeWithException(if (decoding && !software) DecoderFailed(exportException) else AdawatException(message(exportException)))
                 }

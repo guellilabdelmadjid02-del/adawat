@@ -70,7 +70,7 @@ object ArchiveOps {
         folder.mkdirs()
         // The real path: /data/user/0 is itself a link, and links on the way are refused.
         val problem = ArchiveNative.extract(file.path, folder.canonicalPath, stem(file), null) ?: return
-        android.util.Log.w("Adawat", "libarchive could not extract ${file.name}: $problem")
+        android.util.Log.w("Adawat", "Archive extraction failed")
         folder.deleteRecursively()
         throw AdawatException(when (problem) {
             "EMPTY" -> "The source archive is empty."

@@ -47,10 +47,34 @@ class WheelModel(application: Application) : AndroidViewModel(application) {
     var started = false
         private set
 
+    var awaitingResult = false
+    var printing = false
+    val saving = MutableStateFlow(false)
+    val savedMessage = MutableStateFlow<String?>(null)
+
+    fun saveTo(tree: Uri) {
+        val staged = files.value ?: return
+        if (saving.value) return
+        saving.value = true
+        viewModelScope.launch {
+            try {
+                savedMessage.value = Actions.saveToTree(getApplication(), tree, staged)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                savedMessage.value = L10n.t("Could not save files.")
+            } finally {
+                saving.value = false
+            }
+        }
+    }
+
+    private var staging: kotlinx.coroutines.Job? = null
+
     fun stage(uris: List<Uri>, text: String?) {
         if (started) return
         started = true
-        viewModelScope.launch {
+        staging = viewModelScope.launch {
             val staged = withContext(Dispatchers.IO) {
                 val app = getApplication<Application>()
                 val fromUris = Inputs.stage(app, uris)
@@ -65,57 +89,89 @@ class WheelModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun restart(uris: List<Uri>, text: String?) {
+        staging?.cancel()
+        testOpen.value = null
         files.value = null
         failed.value = false
         job.value = null
+        savedMessage.value = null
         started = false
         stage(uris, text)
     }
 
     fun run(operation: Operation, options: Map<String, String> = emptyMap()) {
+        if (operation.id == Catalog.PDF_EDITOR || job.value != null) return
         val staged = files.value ?: return
         val id = UUID.randomUUID().toString()
         WheelVisibility.watching = id
         job.value = id
-        WorkService.start(getApplication(), JobState(id, L10n.t(operation.title)), operation.id, staged, options)
+        val state = JobState(id, L10n.t(operation.title))
+        try {
+            WorkService.start(getApplication(), state, operation.id, staged, options)
+        } catch (_: RuntimeException) {
+            Jobs.put(state.copy(finished = true, error = L10n.t("Could not start this tool.")))
+        }
     }
 }
 
 class WheelActivity : ComponentActivity() {
+    private val fromHome = androidx.compose.runtime.mutableStateOf(false)
     private val model: WheelModel by viewModels()
-    private var pendingSave: List<File> = emptyList()
+
     /** A folder picker or print dialog is open on top and will come back here. */
-    private var awaitingResult = false
-    private var printing = false
+    private var awaitingResult: Boolean
+        get() = model.awaitingResult
+        set(value) { model.awaitingResult = value }
+    private var printing: Boolean
+        get() = model.printing
+        set(value) { model.printing = value }
+
+    private val editor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        awaitingResult = false
+    }
+
+    private fun openEditor() {
+        if (awaitingResult) return
+        val source = Catalog.editorSource(model.files.value.orEmpty()) ?: run {
+            model.failed.value = true
+            return
+        }
+        awaitingResult = true
+        editor.launch(Intent(this, com.motalim.adawat.pdf.PdfActivity::class.java)
+            .putExtra("staged", source.absolutePath))
+    }
+
     private var paused = false
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     private val saveTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
         awaitingResult = false
-        if (tree != null) Actions.saveToTree(this, tree, pendingSave)
-        finish()
+        if (tree != null) model.saveTo(tree)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         // One wheel at a time: a new share replaces a wheel still open from before.
-        current?.get()?.takeIf { it !== this && !it.isFinishing }?.finish()
+        current?.get()?.takeIf { it !== this && !it.isFinishing && !it.isDestroyed && !it.isChangingConfigurations }?.finish()
         current = java.lang.ref.WeakReference(this)
         // Brought back after its process ended (an update, low memory): the shared files' permission is gone with it.
         if (savedInstanceState != null && !model.started) {
             finish()
             return
         }
+        fromHome.value = intent.getBooleanExtra(FROM_HOME, false)
         model.stage(sharedUris(intent), intent.getStringExtra(Intent.EXTRA_TEXT))
-        runTestOperation(intent)
+        if (savedInstanceState == null) runTestOperation(intent)
         setContent {
             AdawatTheme {
                 WheelScreen(
                     model = model,
+                    fromHome = fromHome.value,
                     onRun = { operation, options ->
-                        if (operation.id.startsWith("action.")) perform(operation)
+                        if (operation.id == Catalog.PDF_EDITOR) openEditor()
+                        else if (operation.id.startsWith("action.")) perform(operation)
                         else {
                             askForNotifications()
                             model.run(operation, options)
@@ -130,13 +186,21 @@ class WheelActivity : ComponentActivity() {
     /** Files shared again while the wheel is open start a fresh wheel. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (model.job.value != null && Jobs.all.value[model.job.value]?.finished == false) {
+        if (awaitingResult || model.saving.value || (model.job.value != null && Jobs.all.value[model.job.value]?.finished == false)) {
             startActivity(Intent(intent).setClass(this, WheelActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK))
             return
         }
         setIntent(intent)
+        fromHome.value = intent.getBooleanExtra(FROM_HOME, false)
         model.restart(sharedUris(intent), intent.getStringExtra(Intent.EXTRA_TEXT))
         runTestOperation(intent)
+    }
+
+    override fun onDestroy() {
+        // A configuration replacement reuses the activity token. Finishing its old
+        // instance from the replacement's onCreate also finishes the new wheel.
+        if (current?.get() === this) current = null
+        super.onDestroy()
     }
 
     override fun onStart() {
@@ -158,9 +222,8 @@ class WheelActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // The wheel is for this one share. Once it is out of sight it closes, so the next share always opens a fresh one;
-        // running work carries on in the service, with its notification.
-        if (!isChangingConfigurations && !awaitingResult) finish()
+        // Preserve the wheel across child activities and configuration changes.
+        if (!isChangingConfigurations && !awaitingResult && !model.saving.value) finish()
         // Once the wheel is gone, a finished job is announced by notification instead.
         if (WheelVisibility.watching == model.job.value) WheelVisibility.watching = null
     }
@@ -175,11 +238,12 @@ class WheelActivity : ComponentActivity() {
             // Options as "key=value;key=value".
             val options = intent.getStringExtra("adawat.test.options").orEmpty().split(';').filter { it.contains('=') }
                 .associate { it.substringBefore('=') to it.substringAfter('=') }
-            Catalog.find(id, files)?.let { model.run(it, options) }
+            Catalog.find(id, files)?.let { if (id == Catalog.PDF_EDITOR) openEditor() else model.run(it, options) }
         }
     }
 
     companion object {
+        const val FROM_HOME = "com.motalim.adawat.FROM_HOME"
         private var current: java.lang.ref.WeakReference<WheelActivity>? = null
     }
 
@@ -195,7 +259,7 @@ class WheelActivity : ComponentActivity() {
             "action.share" -> { Actions.share(this, files); finish() }
             "action.open" -> { Actions.openWith(this, files); finish() }
             "action.copy" -> { Actions.copy(this, files); finish() }
-            "action.save" -> { pendingSave = files; awaitingResult = true; saveTree.launch(null) }
+            "action.save" -> { awaitingResult = true; saveTree.launch(null) }
             "action.print" -> { awaitingResult = true; printing = true; Actions.print(this, files) }
         }
     }

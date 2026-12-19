@@ -73,7 +73,7 @@ fun OptionsCard(operation: Operation, files: List<File>, onRun: (Map<String, Str
         Column(Modifier.padding(20.dp)) {
             Text(L10n.t(operation.title), style = MaterialTheme.typography.titleMedium, color = Look.Ink)
             Spacer(Modifier.height(14.dp))
-            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.weight(1f, fill = false).heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
                 when (operation.window) {
                     "compress" -> CompressOptions(options)
                     "frame" -> FrameOptions(files, options)

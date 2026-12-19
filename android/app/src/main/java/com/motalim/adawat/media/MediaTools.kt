@@ -56,7 +56,7 @@ object MediaTools {
                            audioMime = if (webm) androidx.media3.common.MimeTypes.AUDIO_OPUS else androidx.media3.common.MimeTypes.AUDIO_AAC,
                            webm = webm, progress = progress)
         } catch (e: AdawatException) {
-            android.util.Log.w("Adawat", "Exact cut failed, copying from the key frame instead: ${e.message}")
+            android.util.Log.w("Adawat", "Exact cut failed, copying from the key frame instead")
             Remux.copy(file, output, webm = webm, fromUs = fromUs, toUs = toUs, progress = progress)
             context?.finish("Cut at the nearest key frame")
         }

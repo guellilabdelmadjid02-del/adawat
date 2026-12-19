@@ -145,6 +145,7 @@ class Session:ViewModel(){
     var tool by mutableStateOf<Tool?>(null)
     var zoom by mutableFloatStateOf(1f)
     var pending by mutableStateOf<Mark?>(null)
+    var opening by mutableStateOf(false)
     var message by mutableStateOf("Opening PDF…")
     fun work(block:suspend ()->Unit) = viewModelScope.launch {
         try { block() }
@@ -173,19 +174,25 @@ class PdfActivity:ComponentActivity(){
     }
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
-        if(s.book==null) s.work {
-            s.book=withContext(Dispatchers.IO){
-                s.source=intent.getStringExtra("staged")?.let { File(it) }
-                    ?: Inputs.stage(applicationContext,listOf(requireNotNull(intent.data))).single()
-                PdfEngine.read(s.source)
+        if(s.book==null && !s.opening) {
+            s.opening=true
+            s.work {
+                try {
+                    s.book=withContext(Dispatchers.IO){
+                        s.source=intent.getStringExtra("staged")?.let { File(it) }
+                            ?: Inputs.stage(applicationContext,listOf(requireNotNull(intent.data))).single()
+                        PdfEngine.read(s.source)
+                    }
+                    s.message=s.source.name
+                } finally { s.opening=false }
             }
-            s.message=s.source.name
         }
         setContent {
             MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xffff879f),surface=SurfaceInk,onSurface=Color.White)){
                 CompositionLocalProvider(LocalContentColor provides Color.White) {
                     Column(Modifier.fillMaxSize().background(Color(0xff07090f)).safeDrawingPadding().imePadding()){
                         s.book?.let { Editor(s,it) }
+                        if(s.book==null && !s.opening)Action(com.motalim.adawat.core.L10n.t("Back")){finish()}
                         Text(s.message,Modifier.padding(horizontal=10.dp,vertical=4.dp),fontSize=12.sp,maxLines=1)
                     }
                 }
@@ -259,7 +266,7 @@ class PdfActivity:ComponentActivity(){
             Action((s.zoom*100).toInt().toString()+"%"){s.zoom=1f}
             Action("+"){s.zoom=min(4f,s.zoom+.25f)}
             Action("‹"){if(b.current>0){s.commit();s.selected=-1;s.book=s.book!!.copy(current=b.current-1)}}
-            Action((b.current+1).toString()+" / "+b.pages.size){}
+            Action((b.current+1).toString()+" / "+b.pages.size,s.panel=="Pages"){s.commit();tools=true;s.panel=if(s.panel=="Pages")"" else "Pages"}
             Action("›"){if(b.current<b.pages.lastIndex){s.commit();s.selected=-1;s.book=s.book!!.copy(current=b.current+1)}}
         }
         if(tools && s.edit==null) Panels(s,b)

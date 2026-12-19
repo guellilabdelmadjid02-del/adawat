@@ -41,7 +41,7 @@ object WheelGeometry {
         return ((angle + step / 2) / step).toInt() % count
     }
 
-    fun isCenter(point: Offset) = hypot(point.x - SIZE / 2, point.y - SIZE / 2) < INNER_RADIUS - 8
+    fun isCenter(point: Offset) = hypot(point.x - SIZE / 2, point.y - SIZE / 2) <= INNER_RADIUS - 8
 
     fun isOutside(point: Offset, reach: Float = 18f) = hypot(point.x - SIZE / 2, point.y - SIZE / 2) > OUTER_RADIUS + reach
 
@@ -52,7 +52,7 @@ object WheelGeometry {
         val ro = OUTER_RADIUS.toDouble()
         val gap = 2.0
         val innerCorner = 7.0
-        val outerCorner = 20.0
+        val outerCorner = min(20.0, (PI * ro / count - gap) * .8)
         if (count == 1) {
             return Path().apply {
                 fillType = PathFillType.EvenOdd
