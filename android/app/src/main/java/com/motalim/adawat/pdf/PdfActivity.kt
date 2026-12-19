@@ -10,6 +10,10 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.geometry.*
 import android.graphics.Bitmap
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.platform.LocalConfiguration
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -64,11 +68,21 @@ class Session:ViewModel(){
         }
         val b=book ?: return
         val list=b.page.marks.toMutableList()
-        list[selected]=list[selected].copy(style=style)
+        val original=list.getOrNull(selected) ?: return
+        val paint=Fonts.paint(style)
+        val box=original.box
+        val width=max(box.w,paint.measureText(original.value))
+        val bounds=Bounds(style.left(box,width),box.y,width,max(box.h,paint.descent()-paint.ascent()))
+        list[selected]=original.copy(style=style,box=bounds)
         change(b.update(b.page.copy(marks=list)))
     }
     fun undo(redo:Boolean){
         val c=edit
+        if(c!=null && !focused){
+            commit()
+            undo(redo)
+            return
+        }
         if(c!=null){
             val pair=typing.step(c to field,redo)
             edit=pair.first
@@ -147,11 +161,11 @@ class PdfActivity:ComponentActivity(){
             s.message=s.source.name
         }
         setContent {
-            MaterialTheme(colorScheme=darkColorScheme(primary=Red,surface=SurfaceInk)){
+            MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xffff879f),surface=SurfaceInk,onSurface=Color.White)){
                 CompositionLocalProvider(LocalContentColor provides Color.White) {
                     Column(Modifier.fillMaxSize().background(Color(0xff07090f)).safeDrawingPadding().imePadding()){
                         s.book?.let { Editor(s,it) }
-                        Text(s.message,Modifier.padding(8.dp),fontSize=12.sp,maxLines=1)
+                        Text(s.message,Modifier.padding(horizontal=10.dp,vertical=4.dp),fontSize=12.sp,maxLines=1)
                     }
                 }
             }
@@ -203,21 +217,22 @@ class PdfActivity:ComponentActivity(){
         if(s.find)Search(s,b)
         s.target?.let { Removal(s,b,it) }
         if(s.removal || b.pages.any {it.redacted} && s.saved!=b)Text(
-            (if(s.removal)"Removal mode · tap text   " else "")+(if(b.pages.any {it.redacted}&&s.saved!=b)"Redactions pending save" else ""),
-            Modifier.fillMaxWidth().background(Red).padding(4.dp),fontSize=12.sp)
-        var tools by remember { mutableStateOf(true) }
+            (if(s.removal)"REDACT   /   Tap text    " else "")+(if(b.pages.any {it.redacted}&&s.saved!=b)"Redactions pending save" else ""),
+            Modifier.fillMaxWidth().background(Color(0xff851634)).padding(horizontal=12.dp,vertical=6.dp),fontSize=12.sp)
+        val compact=LocalConfiguration.current.screenHeightDp<500
+        var tools by remember(compact) { mutableStateOf(!compact) }
         LaunchedEffect(s.saveRequest){if(s.saveRequest>0){s.saveRequest=0;save()}}
         BackHandler(s.removal || s.panel!="" || s.tool!=null || s.edit!=null || s.selected>=0){s.cancel()}
-        if(s.edit!=null)Strip {
-            Action("Apply",true){s.commit()}
-            Action("Cancel"){s.edit=null}
-        }
         Strip {
+            if(s.edit!=null){
+                Action("Apply",true){s.commit()}
+                Action("Cancel"){s.edit=null}
+            }
             Action("Save",true){save()}
             Action("Export"){save()}
             Action("Undo"){s.undo(false)}
             Action("Redo"){s.undo(true)}
-            Action("Toolbox",tools){tools=!tools}
+            Action("Toolbox",tools){tools=!tools;if(!tools)s.panel=""}
             Action("Enhance",b.enhanced){s.commit();s.change(s.book!!.polish())}
             Action("−"){s.zoom=max(.5f,s.zoom-.25f)}
             Action((s.zoom*100).toInt().toString()+"%"){s.zoom=1f}
@@ -226,15 +241,15 @@ class PdfActivity:ComponentActivity(){
             Action((b.current+1).toString()+" / "+b.pages.size){}
             Action("›"){if(b.current<b.pages.lastIndex){s.commit();s.selected=-1;s.book=s.book!!.copy(current=b.current+1)}}
         }
-        if(tools) Panels(s,b)
-        if(tools) Strip {
+        if(tools && s.edit==null) Panels(s,b)
+        if(tools && s.edit==null && s.panel.isEmpty()) Strip {
             Action("Select",s.tool==null&&!s.removal){s.tool=null;s.removal=false}
             Tool.entries.forEach { t->Action("0"+(t.ordinal+1)+" "+t.title,s.tool==t){s.commit();s.selected=-1;s.removal=false;s.tool=t} }
         }
         val page=b.page
         val mark=page.marks.getOrNull(s.selected)
         val style=s.edit?.style ?: mark?.takeIf {it.value.isNotEmpty()}?.style
-        if(style!=null)key(s.selected,s.edit?.span){ Inspector(style,if(s.edit!=null)"Inline" else mark!!.tool.title,s::format) }
+        if(style!=null && s.panel.isEmpty())key(s.selected,s.edit?.span){ Inspector(style,if(s.edit!=null)"Inline" else mark!!.tool.title,s::format) }
         val sheet=page.sheet
         var detection by remember(page.index,sheet.rotation){mutableStateOf(Detection(emptyList(),emptySet()))}
         LaunchedEffect(page.index,sheet.rotation){
@@ -244,7 +259,7 @@ class PdfActivity:ComponentActivity(){
             }
             s.message=detection.notices.joinToString(" · ").ifEmpty { s.source.name }
         }
-        var hover by remember(page,s.tool,s.edit?.span){mutableStateOf<Span?>(null)}
+        var hover by remember(page,s.tool,s.edit?.span,s.removal,s.find,s.panel){mutableStateOf<Span?>(null)}
         val mask=s.edit?.span?.let { page.withEdit(Change(it,"")) } ?: page
         var bitmap by remember(mask,b.enhanced){ mutableStateOf<Bitmap?>(null) }
         LaunchedEffect(mask,b.enhanced){
@@ -255,9 +270,14 @@ class PdfActivity:ComponentActivity(){
         var pan by remember(b.current,s.zoom){mutableStateOf(Offset.Zero)}
         val trace=remember { mutableStateListOf<Pt>() }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).clipToBounds()){
-            val scale=min(constraints.maxWidth/sheet.w,constraints.maxHeight/sheet.h)*s.zoom
-            val left=(constraints.maxWidth-sheet.w*scale)/2+pan.x
-            val top=(constraints.maxHeight-sheet.h*scale)/2+pan.y
+            val editing=s.edit
+            val fit=constraints.maxWidth/sheet.w
+            val scale=if(editing!=null)fit*s.zoom else max(.001f,min(constraints.maxWidth/sheet.w,constraints.maxHeight/sheet.h)*s.zoom)
+            val left=if(editing==null)(constraints.maxWidth-sheet.w*scale)/2+pan.x
+                else (constraints.maxWidth/2-(editing.span.bounds.x+editing.span.bounds.w/2)*scale)
+                    .coerceIn(min(0f,constraints.maxWidth-sheet.w*scale),max(0f,constraints.maxWidth-sheet.w*scale))
+            val top=if(editing!=null)(constraints.maxHeight*.36f-editing.span.baseline*scale)
+                .coerceIn(min(0f,constraints.maxHeight-sheet.h*scale),0f) else (constraints.maxHeight-sheet.h*scale)/2+pan.y
             fun point(o:Offset)=Pt((o.x-left)/scale,(o.y-top)/scale)
             fun place(){
                 val mark=Mark.place(s.tool ?: return,if(b.enhanced)trace.map { it.snap(sheet,6/scale) } else trace,sheet)
@@ -279,7 +299,7 @@ class PdfActivity:ComponentActivity(){
                     awaitPointerEventScope {
                         while(true){
                             val event=awaitPointerEvent()
-                            hover=if(s.tool==null && s.edit==null && event.type==PointerEventType.Move)
+                            hover=if(s.tool==null && s.edit==null && !s.find && event.type in listOf(PointerEventType.Move,PointerEventType.Enter))
                                 hit(point(event.changes.first().position)) else null
                         }
                     }
@@ -296,7 +316,7 @@ class PdfActivity:ComponentActivity(){
                     while(end.pressed){
                         end=awaitPointerEvent().changes.first()
                         val delta=end.position-end.previousPosition
-                        if(s.tool==null)pan+=delta
+                        if(s.tool==null){if(s.edit==null)pan+=delta}
                         else if(delta.getDistance()>0)trace.add(local(end.position))
                         end.consume()
                     }
@@ -330,8 +350,10 @@ class PdfActivity:ComponentActivity(){
                 }
                 val box=s.edit?.liveBox() ?: mark?.onSheet(sheet) ?: hover?.let { page.edits[it.id]?.liveBox() ?: it.bounds }
                 box?.let {
-                    drawRoundRect(Red,at(Pt(it.x,it.y))-Offset(4f,4f),Size(it.w*scale+8,it.h*scale+8),
-                        CornerRadius(7f),style=androidx.compose.ui.graphics.drawscope.Stroke(3f))
+                    val pad=3.dp.toPx()
+                    val descent=if(s.edit?.style?.rtl==true)it.h*scale*.18f else 0f
+                    drawRoundRect(Red,at(Pt(it.x,it.y))-Offset(pad,pad),Size(it.w*scale+2*pad,it.h*scale+2*pad+descent),
+                        CornerRadius(5.dp.toPx()),style=androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
                 }
                 if(s.tool!=null)trace.zipWithNext().forEach { (a,c)->drawLine(Red,at(a),at(c),2*scale) }
             }
@@ -348,20 +370,42 @@ class PdfActivity:ComponentActivity(){
 
 @Composable
 fun Strip(content:@Composable RowScope.()->Unit){
-    Row(Modifier.fillMaxWidth().background(Color(0xff161821)).horizontalScroll(rememberScrollState()).padding(3.dp),
+    val scroll=rememberScrollState()
+    Row(Modifier.fillMaxWidth().background(Color(0xff12141d)).drawWithContent {
+        drawContent()
+        if(scroll.maxValue>0){
+            val w=size.width*size.width/(size.width+scroll.maxValue)
+            val x=(size.width-w)*scroll.value/scroll.maxValue
+            val y=size.height-1.dp.toPx()
+            drawLine(Color(0xff262937),Offset(0f,y),Offset(size.width,y),2.dp.toPx())
+            drawLine(Color(0xff74788e),Offset(x,y),Offset(x+w,y),2.dp.toPx(),StrokeCap.Round)
+        }
+    }.horizontalScroll(scroll).padding(horizontal=6.dp,vertical=4.dp),
         horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically,content=content)
 }
 
 @Composable
 fun Action(text:String,on:Boolean=false,click:()->Unit){
-    Box(Modifier.background(if(on)Red else SurfaceInk).clickable(onClick=click).heightIn(min=42.dp).padding(horizontal=10.dp),
-        contentAlignment=Alignment.Center){Text(text,fontSize=13.sp,maxLines=1)}
-}
 
+    val shape=RoundedCornerShape(8.dp)
+    var focused by remember {mutableStateOf(false)}
+    val primary=text=="Save" || text=="Apply"
+    Box(Modifier.clip(shape).background(when {primary->Red;on->Color(0xff471626);else->SurfaceInk})
+        .border(1.dp,when {focused->Color.White;on->Color(0xffff6385);else->Color(0xff373a49)},shape)
+        .onFocusChanged {focused=it.isFocused}.clickable(onClick=click)
+        .heightIn(min=42.dp).widthIn(min=42.dp).padding(horizontal=9.dp),
+        contentAlignment=Alignment.Center){
+        Text(text,color=if(on&&!primary)Color(0xffffb4c1) else Color.White,
+            fontWeight=if(primary||text=="B")FontWeight.Bold else FontWeight.Medium,
+            fontStyle=if(text=="I")FontStyle.Italic else FontStyle.Normal,
+            textDecoration=if(text=="U")TextDecoration.Underline else TextDecoration.None,
+            fontSize=13.sp,maxLines=1)
+    }
+}
 
 fun Change.liveBox():Bounds {
     val paint=Fonts.paint(style)
-    val width=max(style.size*.6f,paint.measureText(value))
+    val width=max(style.size*.6f,paint.measureText(value)+span.spacing*max(0,value.length-1))
     return Bounds(style.left(span.bounds,width),span.baseline+paint.ascent(),width,paint.descent()-paint.ascent())
 }
 
@@ -375,7 +419,7 @@ private fun Input(s:Session,c:Change,left:Float,top:Float,scale:Float){
         BasicTextField(s.field,{ next->
             s.type(next)
         },Modifier.offset {IntOffset((left+box.x*scale).roundToInt(),(top+box.y*scale).roundToInt())}
-            .requiredSize((box.w*scale+4).toDp(),(box.h*scale+4).toDp())
+            .requiredSize((box.w*scale+4).toDp(),(box.h*scale*(if(style.rtl)1.18f else 1f)+4).toDp())
             .focusRequester(focus).onFocusChanged {s.focused=it.isFocused}.onPreviewKeyEvent {
                 if(it.type!=KeyEventType.KeyDown)false else when(it.key){
                     Key.Enter->{s.commit();true}

@@ -49,7 +49,7 @@ fun Pt.snap(sheet:Sheet,range:Float)=Pt(if(abs(x-sheet.w/2)<range)sheet.w/2 else
 @Composable
 fun Inspector(style:Style,label:String,apply:(Style)->Unit){
     Strip {
-        Text(label,Modifier.padding(horizontal=8.dp),fontSize=12.sp)
+        Text(label+"  ·  Format",Modifier.padding(horizontal=8.dp),fontSize=12.sp,color=androidx.compose.ui.graphics.Color(0xffffa2b6))
         Fonts.families.forEach { Action(it,it==style.family){apply(style.copy(family=it))} }
         fun size(n:Float){if(n.isFinite())apply(style.copy(size=n.coerceIn(1f,512f)))}
         Action("−"){size(style.size-1)}

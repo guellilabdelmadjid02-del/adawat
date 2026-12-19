@@ -9,6 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "com.motalim.adawat"
+        testInstrumentationRunner = "com.motalim.adawat.pdf.PdfChecks"
         minSdk = 29
         targetSdk = 37
         versionCode = 4
