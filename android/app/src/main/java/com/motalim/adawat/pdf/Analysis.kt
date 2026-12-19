@@ -46,8 +46,8 @@ fun Book.matches(spans:List<Span>,query:String,replacement:String):List<Match>{
     if(query.isEmpty())return emptyList()
     return spans.mapNotNull {
         val c=pages[it.page].edits[it.id] ?: Change(it)
-        val value=c.value.replace(query,replacement,ignoreCase=true)
-        if(value==c.value)null else Match(it.page,c.value,c.copy(value=value,style=c.style.direction(value)))
+        val result=c.substitute(query,replacement)
+        if(result.value==c.value)null else Match(it.page,c.value,result)
     }
 }
 fun Book.replace(matches:List<Match>):Book {
@@ -62,8 +62,8 @@ fun Book.warnings(available:(Style)->Boolean):Set<String> = buildSet {
     for(p in pages){
         val text=p.marks+p.edits.values.filterNot {it.compatible()}.map {it.mark()}
         for(m in text.filter {it.value.isNotEmpty()}){
-            if(!available(m.style))add(m.style.family+" face missing · using system fallback")
-            if(m.style.rtl || m.value.any {it.code>255})add("Arabic or fallback glyphs may export as non-searchable images.")
+            for(face in m.parts.map {it.style}.ifEmpty {listOf(m.style)})if(!available(face))add(face.family+" face missing · using system fallback")
+            if(m.style.rtl || m.value.any {it.code>255})add("Arabic and fallback outlines are not searchable. Color-only glyphs may use images.")
         }
         if(p.redacted)add("Flatten removes searchable text from redacted pages. Document metadata is not sanitized.")
     }

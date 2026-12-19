@@ -18,8 +18,8 @@ import kotlin.math.*
 data class Span(val id:Int,val page:Int,val text:String,val bounds:Bounds,val baseline:Float,
                 val fontName:String,val style:Style,val direct:Boolean,val spacing:Float=0f)
 data class Detection(val spans:List<Span>,val notices:Set<String>)
-data class Change(val span:Span,val value:String=span.text,val style:Style=span.style){
-    fun mark()=Mark(Tool.Text,span.bounds,value,style,baseline=span.baseline)
+data class Change(val span:Span,val value:String=span.text,val style:Style=span.style,val parts:List<Part> = emptyList()){
+    fun mark()=Mark(Tool.Text,span.bounds,value,style,baseline=span.baseline,parts=parts)
 }
 
 fun String.rightToLeft() = isNotEmpty() && !Bidi(this,Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT).baseIsLeftToRight()
@@ -87,6 +87,7 @@ private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
         val name=font.name.orEmpty()
         val color=runCatching {graphicsState.nonStrokingColor.toRGB()}.getOrDefault(0)
         val family=when {
+            name.contains("Naskh",true) && "Naskh" in Fonts.families->"Naskh"
             name.contains("Times",true)||name.contains("Serif",true)->"Serif"
             name.contains("Courier",true)||name.contains("Mono",true)->"Mono"
             else->"Sans"
@@ -149,6 +150,6 @@ object Inline {
         return draw
     }
 }
-fun Change.compatible()=span.direct && style==span.style && !style.rtl &&
+fun Change.compatible()=parts.isEmpty() && span.direct && style==span.style && !style.rtl &&
     value.isNotEmpty() && value.all {it.code in 32..126}
 fun Page.withEdit(change:Change)=copy(edits=edits+(change.span.id to change))

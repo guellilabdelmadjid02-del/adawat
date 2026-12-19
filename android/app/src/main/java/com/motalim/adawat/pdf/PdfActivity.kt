@@ -55,7 +55,7 @@ class Session:ViewModel(){
     fun change(next:Book){book=history.record(book ?: return,next)}
     fun type(next:TextFieldValue){
         val c=edit ?: return
-        val after=c.copy(value=next.text,style=c.style.direction(next.text))
+        val after=c.retype(next.text,field.selection.min,field.selection.max)
         if(after!=c)typing.record(c to field,after to next)
         field=next
         edit=after
@@ -63,12 +63,18 @@ class Session:ViewModel(){
     fun format(style:Style){
         val c=edit
         if(c!=null){
-            edit=typing.record(c to field,c.copy(style=style) to field).first
+            edit=typing.record(c to field,c.formatRange(field.selection.min,field.selection.max,style) to field).first
             return
         }
         val b=book ?: return
         val list=b.page.marks.toMutableList()
         val original=list.getOrNull(selected) ?: return
+        if(original.parts.isNotEmpty()){
+            val rich=overlay(selected,original).formatRange(0,original.value.length,style)
+            list[selected]=original.copy(style=rich.style,parts=rich.parts)
+            change(b.update(b.page.copy(marks=list)))
+            return
+        }
         val paint=Fonts.paint(style)
         val box=original.box
         val width=max(box.w,paint.measureText(original.value))
@@ -113,10 +119,25 @@ class Session:ViewModel(){
         edit=change
         field=TextFieldValue(change.value,range)
     }
+    fun overlay(index:Int,m:Mark):Change{
+        val baseline=m.baseline ?: (m.box.y-Fonts.paint(m.style).ascent())
+        return Change(Span(-index-1,book!!.current,m.value,m.box,baseline,m.style.family,m.style,false),parts=m.parts)
+    }
     fun commit(){
         val c=edit ?: return
         val b=book ?: return
-        if(c!=(b.page.edits[c.span.id] ?: Change(c.span))) change(b.update(b.page.withEdit(c)))
+        if(c.span.id<0){
+            val index=-c.span.id-1
+            val list=b.page.marks.toMutableList()
+            val m=list[index]
+            if(c.value.isEmpty())list.removeAt(index)
+            else if(c!=overlay(index,m)){
+                val bounds=c.liveBox()
+                list[index]=m.copy(value=c.value,style=c.style,parts=c.parts,baseline=c.span.baseline,
+                    box=if(bounds.w>m.box.w)bounds else m.box)
+            }
+            change(b.update(b.page.copy(marks=list)))
+        }else if(c!=(b.page.edits[c.span.id] ?: Change(c.span))) change(b.update(b.page.withEdit(c)))
         edit=null
     }
     lateinit var source:File
@@ -248,8 +269,11 @@ class PdfActivity:ComponentActivity(){
         }
         val page=b.page
         val mark=page.marks.getOrNull(s.selected)
-        val style=s.edit?.style ?: mark?.takeIf {it.value.isNotEmpty()}?.style
-        if(style!=null && s.panel.isEmpty())key(s.selected,s.edit?.span){ Inspector(style,if(s.edit!=null)"Inline" else mark!!.tool.title,s::format) }
+        val style=s.edit?.at(s.field.selection.min) ?: mark?.takeIf {it.value.isNotEmpty()}?.let {it.parts.firstOrNull()?.style ?: it.style}
+        if(style!=null && s.edit==null && mark!=null && mark.rotation==page.sheet.rotation && s.panel.isEmpty()){
+            Strip { Action("Edit text"){s.tool=null;s.begin(s.overlay(s.selected,mark))} }
+        }
+        if(style!=null && s.panel.isEmpty())key(s.selected,s.edit?.span){ Inspector(style,when {s.edit==null->mark!!.tool.title; !s.field.selection.collapsed->"Selection"; else->"Inline"},s::format) }
         val sheet=page.sheet
         var detection by remember(page.index,sheet.rotation){mutableStateOf(Detection(emptyList(),emptySet()))}
         LaunchedEffect(page.index,sheet.rotation){
@@ -260,7 +284,10 @@ class PdfActivity:ComponentActivity(){
             s.message=detection.notices.joinToString(" · ").ifEmpty { s.source.name }
         }
         var hover by remember(page,s.tool,s.edit?.span,s.removal,s.find,s.panel,s.mode){mutableStateOf<Bounds?>(null)}
-        val mask=s.edit?.span?.let { page.withEdit(Change(it,"")) } ?: page
+        val mask=s.edit?.span?.let { span->
+            if(span.id<0)page.copy(marks=page.marks.filterIndexed {i,_->i != -span.id-1})
+            else page.withEdit(Change(span,""))
+        } ?: page
         var bitmap by remember(mask,b.enhanced){ mutableStateOf<Bitmap?>(null) }
         LaunchedEffect(mask,b.enhanced){
             try { bitmap=withContext(Dispatchers.IO){PdfEngine.preview(s.source,mask,if(b.enhanced)2600 else 1800)} }
@@ -295,14 +322,20 @@ class PdfActivity:ComponentActivity(){
                 val c=page.edits[span.id] ?: Change(span)
                 val box=if(page.edits.containsKey(span.id))c.liveBox() else span.bounds
                 val fraction=((pt.x-box.x)/box.w).coerceIn(0f,1f)
-                val paint=Fonts.paint(c.style)
-                val total=paint.measureText(c.value).coerceAtLeast(.001f)
-                val offset=paint.breakText(c.value,true,(if(c.style.rtl)1-fraction else fraction)*total,null)
+                val layout=c.hitLayout()
+                val total=layout.getLineWidth(0).coerceAtLeast(.001f)
+                val origin=layout.getLineLeft(0)
+                val offset=layout.getOffsetForHorizontal(0,origin+fraction*total)
                 val mode=if(s.removal)Mode.Line else s.mode
                 val range=mode.range(c.value,offset.coerceAtMost(c.value.lastIndex))
-                val start=paint.measureText(c.value,0,range.first)*box.w/total
-                val end=paint.measureText(c.value,0,range.last+1)*box.w/total
-                val x=if(c.style.rtl)box.right-end else box.x+start
+                val selection=android.graphics.Path()
+                layout.getSelectionPath(range.first,range.last+1,selection)
+                val rect=android.graphics.RectF()
+                @Suppress("DEPRECATION")
+                selection.computeBounds(rect,true)
+                val start=((rect.left-origin)/total).coerceIn(0f,1f)*box.w
+                val end=((rect.right-origin)/total).coerceIn(0f,1f)*box.w
+                val x=box.x+start
                 return box.copy(x=x,w=max(1f,end-start)) to TextRange(range.first,range.last+1)
             }
             val bmp=bitmap
@@ -360,7 +393,7 @@ class PdfActivity:ComponentActivity(){
                 val box=s.edit?.liveBox() ?: mark?.onSheet(sheet) ?: hover
                 box?.let {
                     val pad=3.dp.toPx()
-                    val descent=if(s.edit?.style?.rtl==true)it.h*scale*.18f else 0f
+                    val descent=if(s.edit?.style?.rtl==true && s.edit?.style?.family!="Naskh")it.h*scale*.14f else 0f
                     drawRoundRect(Red,at(Pt(it.x,it.y))-Offset(pad,pad),Size(it.w*scale+2*pad,it.h*scale+2*pad+descent),
                         CornerRadius(5.dp.toPx()),style=androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
                 }
@@ -413,9 +446,11 @@ fun Action(text:String,on:Boolean=false,click:()->Unit){
 }
 
 fun Change.liveBox():Bounds {
-    val paint=Fonts.paint(style)
-    val width=max(style.size*.6f,paint.measureText(value)+span.spacing*max(0,value.length-1))
-    return Bounds(style.left(span.bounds,width),span.baseline+paint.ascent(),width,paint.descent()-paint.ascent())
+    val runs=ranges().map {it to Fonts.paint(it.style)}
+    val measured=runs.sumOf {(r,p)->p.measureText(value,r.start,r.end).toDouble()}.toFloat()
+    val width=max(style.size*.6f,measured+span.spacing*max(0,value.length-1))
+    val ascent=runs.minOf {it.second.ascent()}
+    return Bounds(style.left(span.bounds,width),span.baseline+ascent,width,runs.maxOf {it.second.descent()}-ascent)
 }
 
 @Composable
@@ -435,7 +470,20 @@ private fun Input(s:Session,c:Change,left:Float,top:Float,scale:Float){
                     Key.Escape->{s.edit=null;true}
                     else->false
                 }
-            }.background(Color(style.fill)),
+            }.background(if(c.parts.isEmpty())Color(style.fill) else Color.Transparent),
+            visualTransformation=androidx.compose.ui.text.input.VisualTransformation { input->
+                val styled=buildAnnotatedString {
+                    append(input)
+                    for(r in c.parts){
+                        val face=r.style
+                        addStyle(SpanStyle(color=Color(face.ink),background=Color(face.fill),
+                            fontFamily=FontFamily(Fonts.paint(face).typeface),fontSize=(face.size*scale).toSp(),
+                            textDecoration=if(face.underline)TextDecoration.Underline else TextDecoration.None),
+                            r.start,r.end)
+                    }
+                }
+                androidx.compose.ui.text.input.TransformedText(styled,androidx.compose.ui.text.input.OffsetMapping.Identity)
+            },
             textStyle=TextStyle(color=Color(style.ink),fontSize=pt,
                 fontFamily=FontFamily(Fonts.paint(style).typeface),
                 textDirection=if(style.rtl)TextDirection.Rtl else TextDirection.Ltr,

@@ -114,4 +114,46 @@ class PdfWorkspaceTest {
         assertEquals(1,warnings(Change(span.copy(direct=false),"abc")).size)
         assertEquals(2,warnings(Change(span,"عربي",Style(rtl=true))).size)
     }
+
+    private fun headline():Change {
+        val span=Span(2,0,"Red blue",Bounds(0f,0f,200f,20f),15f,"Helvetica",Style(),true)
+        return Change(span)
+    }
+    @Test fun formatOnlyTheSelection(){
+        val c=headline()
+        val rich=c.formatRange(0,3,c.style.copy(bold=true,ink=-65536))
+        assertTrue(rich.at(2).bold)
+        assertFalse(rich.at(3).bold)
+        assertFalse(rich.compatible())
+        val updated=rich.formatRange(1,6,rich.at(1).copy(underline=true))
+        assertTrue(updated.at(4).underline)
+        assertFalse(updated.at(4).bold)
+        assertFalse(updated.at(7).underline)
+        assertEquals(4,updated.parts.size)
+    }
+    @Test fun mixedStyleReplacementAndDeletion(){
+        val rich=headline().formatRange(4,8,Style(size=27f))
+        val next=rich.retype("Red sea",4,8)
+        assertEquals(27f,next.at(5).size)
+        assertEquals(14f,next.at(3).size)
+        assertEquals("Red ",next.splice(4,7,"").value)
+        assertTrue(next.splice(4,7,"").parts.isEmpty())
+        assertEquals(27f,next.substitute("red","Beautiful").at(11).size)
+    }
+    @Test fun undoRestoresRangesAndCoalesces(){
+        val c=headline()
+        val history=History<Change>()
+        val rich=history.record(c,c.formatRange(4,8,c.style.copy(italic=true)))
+        assertEquals(c,history.step(rich,false))
+        assertEquals(rich,history.step(c,true))
+        assertEquals(c,rich.formatRange(4,8,c.style))
+    }
+    @Test fun directionAndParagraphAlignmentSurviveStyling(){
+        val rtl=headline().retype("مرحبا بكم",0,8)
+        val r=rtl.formatRange(0,5,rtl.style.copy(bold=true))
+        assertTrue(r.at(7).rtl)
+        assertEquals(Align.Right,r.at(0).align)
+        assertFalse(r.at(7).bold)
+        assertTrue(r.at(0).bold)
+    }
 }

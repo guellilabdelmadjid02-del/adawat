@@ -59,9 +59,47 @@ class PdfChecks:Instrumentation(){
         finish(result,Bundle().apply { putString("stream",log.toString()) })
     }
 
+    private fun featured(c:Change)=c.formatRange(0,6,c.style.copy(family="Serif",bold=true,
+        ink=0xffbc163e.toInt(),underline=true,size=31f,fill=0xffffedb0.toInt()))
+
+    private fun verifyRich(src:File,spans:List<Span>,book:Book){
+        val base=book.page
+        val arabic=Change(spans[0],"مرحبا بالعالم",Style("Naskh",23f,rtl=true,align=Align.Right))
+        val rich=featured(Change(spans[0]))
+        val caption=Change(spans[1],"تجربة عربية",Style("Naskh",18f,rtl=true,align=Align.Right))
+        val captionRich=caption.formatRange(0,5,caption.style.copy(ink=0xffbc163e.toInt(),bold=true))
+        for((name,page) in listOf("arabic-vector" to base.withEdit(arabic),
+            "mixed" to base.withEdit(rich).withEdit(captionRich))){
+            val pdf=file("$name.pdf")
+            PdfEngine.save(src,book.update(page),pdf)
+            PdfEngine.open(pdf).use { doc->
+                val pg=doc.getPage(0)
+                val stream=com.tom_roush.pdfbox.pdfparser.PDFStreamParser(pg)
+                stream.parse()
+                val ops=stream.tokens.filterIsInstance<com.tom_roush.pdfbox.contentstream.operator.Operator>()
+                val curves=ops.count {it.name=="c"}
+                check(curves>10 && ops.none {it.name=="Do" || it.name=="BI"})
+                check(!pg.resources.xObjectNames.iterator().hasNext())
+                val text=PDFTextStripper().getText(doc)
+                if(name=="mixed"){
+                    check("Adawat" in text && "Editorial" in text && "Review" !in text)
+                    val detected=Inline.detect(doc,0).spans
+                    val first=detected.first {it.text=="Adawat"}
+                    val second=detected.first {it.text.contains("Editorial")}
+                    check(first.style.size==31f && second.style.size==26f && first.style.ink!=second.style.ink)
+                }else check("Editorial" !in text)
+                log.appendLine("PASS $name curves=$curves images=0")
+            }
+            val rendered=PdfEngine.render(pdf,0,1440)
+            file("$name.png").outputStream().use {rendered.compress(Bitmap.CompressFormat.PNG,100,it)}
+            rendered.recycle()
+        }
+    }
+
     private fun verify(src:File,spans:List<Span>){
         val book=PdfEngine.read(src)
         val page=book.page
+        verifyRich(src,spans,book)
         val png=file("sample.png")
         val sample=Bitmap.createBitmap(60,20,Bitmap.Config.ARGB_8888)
         sample.eraseColor(Color.BLUE)
@@ -221,6 +259,48 @@ class PdfChecks:Instrumentation(){
         pause()
         shot("home")
         if(mode=="scale")return
+        if(mode=="rich"){
+            shot("selection"){s.begin(Change(spans[0]),androidx.compose.ui.text.TextRange(0,6))}
+            shot("formatted"){
+                s.format(featured(Change(spans[0])).at(0))
+                s.type(s.field.copy(selection=androidx.compose.ui.text.TextRange(6)))
+            }
+            check(s.edit!!.parts.size==2)
+            shot("committed"){s.commit()}
+            shot("preview")
+            shot("rtl"){
+                s.begin(Change(spans[1],"تجربة عربية",Style("Naskh",18f,rtl=true,align=Align.Right)),
+                    androidx.compose.ui.text.TextRange(0,5))
+                s.format(s.edit!!.style.copy(ink=0xffbc163e.toInt(),bold=true))
+                s.type(s.field.copy(selection=androidx.compose.ui.text.TextRange(5)))
+            }
+            shot("rtl-focus")
+            shot("combined"){s.commit()}
+            shot("complete")
+            check(s.book!!.page.edits.values.all {it.parts.size==2})
+            shot("overlay"){
+                val bounds=Bounds(28f,160f,210f,28f)
+                s.add(Mark(Tool.Text,bounds,"Review approved",Style(size=19f)))
+                s.begin(s.overlay(0,s.book!!.page.marks.single()),androidx.compose.ui.text.TextRange(7,15))
+                s.format(Style("Serif",20f,bold=true,ink=0xff156854.toInt(),underline=true))
+                s.commit()
+            }
+            shot("overlay-final")
+            check(s.book!!.page.marks.single().parts.size==2)
+            val file=file("editor-session.pdf")
+            PdfEngine.save(src,s.book!!,file)
+            PdfEngine.open(file).use {doc->
+                val text=PDFTextStripper().getText(doc)
+                check("approved" in text && "Editorial" in text)
+                val pg=doc.getPage(0)
+                check(!pg.resources.xObjectNames.iterator().hasNext())
+            }
+            val rendered=PdfEngine.render(file,0,1440)
+            file("editor-session.png").outputStream().use {rendered.compress(Bitmap.CompressFormat.PNG,100,it)}
+            rendered.recycle()
+            log.appendLine("PASS mixed overlay and inline export")
+            return
+        }
         if(mode=="touch"){touch(s);return}
         if(mode=="old"||mode=="new"){details(s,spans.first());return}
         val now=android.os.SystemClock.uptimeMillis()

@@ -40,8 +40,8 @@ fun Style.polish():Style {
     return copy(ink=if(bg>.179)0xff000000.toInt() else -1)
 }
 fun Book.polish()=copy(enhanced=true,pages=pages.map { page->
-    page.copy(edits=page.edits.mapValues { (_,c)->c.copy(style=c.style.polish()) },
-        marks=page.marks.map { if(it.tool.textual)it.copy(style=it.style.polish()) else it })
+    page.copy(edits=page.edits.mapValues { (_,c)->c.copy(style=c.style.polish(),parts=c.parts.map {it.copy(style=it.style.polish())}) },
+        marks=page.marks.map { if(it.tool.textual)it.copy(style=it.style.polish(),parts=it.parts.map {r->r.copy(style=r.style.polish())}) else it })
 })
 fun Pt.snap(sheet:Sheet,range:Float)=Pt(if(abs(x-sheet.w/2)<range)sheet.w/2 else x,
     if(abs(y-sheet.h/2)<range)sheet.h/2 else y)

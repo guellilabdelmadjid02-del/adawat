@@ -57,7 +57,7 @@ data class Style(
 
 data class Mark(
     val tool: Tool, val box: Bounds, val value: String = "", val style: Style = Style(),
-    val path: List<Pt> = emptyList(), val image: File? = null, val baseline: Float? = null,val rotation:Int=0
+    val path: List<Pt> = emptyList(), val image: File? = null, val baseline: Float? = null,val rotation:Int=0,val parts:List<Part> = emptyList()
 ) {
     val lineY get() = if (tool == Tool.Underline) box.y else box.y + box.h/2
     fun hit(point: Pt, tolerance: Float): Boolean {

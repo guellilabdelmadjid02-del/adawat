@@ -15,7 +15,8 @@ import java.io.File
 import kotlin.math.*
 
 object Fonts {
-    val families = listOf("Sans","Serif","Mono")
+    val families by lazy { listOf("Sans","Serif","Mono")+listOf("Naskh").filter {file(Style(it))!=null} }
+    private val faces=android.util.LruCache<String,Typeface>(24)
     fun file(s: Style): File? {
         val variant = when {
             s.bold && s.italic -> "BoldItalic"
@@ -27,16 +28,20 @@ object Fonts {
             "Serif" -> "NotoSerif-$variant.ttf"
             "Mono" -> if(variant=="Regular") "DroidSansMono.ttf" else return null
             "Sans" -> "Roboto-$variant.ttf"
+            "Naskh" -> if(s.bold)"NotoNaskhArabic-Bold.ttf" else "NotoNaskhArabic-Regular.ttf"
             else -> return null
         }
         return File("/system/fonts",name).takeIf { it.isFile }
     }
     fun paint(s: Style) = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-        typeface = Typeface.create(when(s.family) {
+        val path=file(s)?.absolutePath
+        val resolved=path?.let { faces.get(it) ?: runCatching {Typeface.createFromFile(it)}.getOrNull()?.also {face->faces.put(it,face)} }
+        val flags=(if(s.bold)1 else 0) or (if(s.italic)2 else 0)
+        typeface = if(resolved!=null)Typeface.create(resolved,flags) else Typeface.create(when(s.family) {
             "Serif" -> "serif"
             "Mono" -> "monospace"
             else -> "sans-serif"
-        }, (if (s.bold) 1 else 0) or (if(s.italic) 2 else 0))
+        },flags)
         textSize=s.size
         color=s.ink
     }
@@ -173,6 +178,21 @@ object PdfEngine {
             fill()
         }
         private fun text(c: PDPageContentStream,m: Mark) {
+            if(m.parts.isNotEmpty() || (m.value.isNotEmpty() && java.text.Bidi.requiresBidi(m.value.toCharArray(),0,m.value.length) && !m.style.rtl)){
+                val runs=m.visualParts()
+                val widths=runs.map {Fonts.paint(it.style).measureText(m.value,it.start,it.end)}
+                val line=m.baseline ?: (m.box.y-runs.minOf {Fonts.paint(it.style).ascent()})
+                var left=m.style.left(m.box,widths.sum())
+                runs.forEachIndexed {i,r->
+                    val paint=Fonts.paint(r.style)
+                    val box=Bounds(left,line+paint.ascent(),widths[i],paint.descent()-paint.ascent())
+                    piece(c,m.copy(value=m.value.substring(r.start,r.end),style=r.style,
+                        baseline=line,box=box,parts=emptyList()),widths[i])
+                    left+=widths[i]
+                }
+            }else piece(c,m,null)
+        }
+        private fun piece(c:PDPageContentStream,m:Mark,targetWidth:Float?){
             val s=m.style
             val b=m.box
             val paint=Fonts.paint(s)
@@ -181,26 +201,30 @@ object PdfEngine {
                 runCatching { fonts.getOrPut(it) { PDType0Font.load(doc,it) } }.getOrNull()
             }
             val advance=font?.let { runCatching { it.getStringWidth(m.value)*s.size/1000 }.getOrNull() }
-            val width=advance ?: paint.measureText(m.value)
+            val width=targetWidth ?: advance ?: paint.measureText(m.value)
             val left=s.left(b,width)
             if(s.fill!=0) c.fillBox(Bounds(min(b.x,left),b.y,max(b.w,width),max(b.h,s.size*1.2f)),s.fill)
             if(m.value.isBlank()) return
             if(font!=null && advance!=null) {
                 c.beginText()
                 c.setFont(font,s.size)
+                c.setHorizontalScaling(if(targetWidth!=null && advance>0)100f*targetWidth/advance else 100f)
                 c.setNonStrokingColor(Color.red(s.ink)/255f,Color.green(s.ink)/255f,Color.blue(s.ink)/255f)
                 c.newLineAtOffset(left,sheet.h-base)
                 c.showText(m.value)
                 c.endText()
             } else {
-                // Android shapes Arabic and fallback glyphs. Rasterize only this run, never its neighbours.
-                val h=paint.fontMetrics.bottom-paint.fontMetrics.top+4
-                val scale=min(4f,4096f/max(h,width+4))
-                val bitmap=Bitmap.createBitmap(ceil((width+4)*scale).toInt().coerceAtLeast(1),
-                    ceil(h*scale).toInt().coerceAtLeast(1),Bitmap.Config.ARGB_8888)
-                Canvas(bitmap).apply { scale(scale,scale); drawText(m.value,2f,2-paint.fontMetrics.top,paint) }
-                c.drawImage(LosslessFactory.createFromImage(doc,bitmap),left-2,sheet.h-base-paint.fontMetrics.bottom-2,width+4,h)
-                bitmap.recycle()
+                c.setNonStrokingColor(Color.red(s.ink)/255f,Color.green(s.ink)/255f,Color.blue(s.ink)/255f)
+                if(!c.outline(paint,m.value,left,sheet.h-base)){
+                    // Color bitmap fonts can lack monochrome outlines.
+                    val h=paint.fontMetrics.bottom-paint.fontMetrics.top+4
+                    val scale=min(4f,4096f/max(h,width+4))
+                    val bitmap=Bitmap.createBitmap(ceil((width+4)*scale).toInt().coerceAtLeast(1),
+                        ceil(h*scale).toInt().coerceAtLeast(1),Bitmap.Config.ARGB_8888)
+                    Canvas(bitmap).apply { scale(scale,scale); drawText(m.value,2f,2-paint.fontMetrics.top,paint) }
+                    c.drawImage(LosslessFactory.createFromImage(doc,bitmap),left-2,sheet.h-base-paint.fontMetrics.bottom-2,width+4,h)
+                    bitmap.recycle()
+                }
             }
             if(s.underline) c.fillBox(Bounds(left,base+s.size*.07f,width,max(.6f,s.size/16)),s.ink)
         }
