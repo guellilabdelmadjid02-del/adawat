@@ -52,7 +52,7 @@ class PdfChecks:Instrumentation(){
             val spans=PdfEngine.open(src).use { Inline.detect(it,0).spans }
             check(spans.size==3 && spans[0].baseline==56f)
             log.appendLine("PASS detection")
-            if(mode=="wheel"){
+            if(mode=="forms"){verifyForms()}else if(mode=="wheel"){
                 verifyWheel(src)
             }else if(mode=="reopen"){
                 val saved=file("arabic-vector.pdf")
@@ -66,6 +66,74 @@ class PdfChecks:Instrumentation(){
             t.stackTrace.take(8).forEach {log.appendLine(it)}
         }
         finish(result,Bundle().apply { putString("stream",log.toString()) })
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyForms(){
+        val src=file("Nested.pdf")
+        PDDocument().use {doc->
+            val pg=PDPage(PDRectangle(480f,700f))
+            doc.addPage(pg)
+            pg.cropBox=PDRectangle(10f,20f,460f,660f)
+            pg.rotation=90
+            val form=com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject(doc)
+            form.bBox=PDRectangle(300f,180f)
+            form.resources=PDResources()
+            val face=targetContext.resources.openRawResource(com.motalim.adawat.R.font.noto_arabic_regular).use {
+                com.tom_roush.pdfbox.pdmodel.font.PDType0Font.load(doc,it,true)
+            }
+            PDPageContentStream(doc,form,form.cosObject.createOutputStream()).use {c->
+                c.beginText()
+                c.setFont(face,20f)
+                c.newLineAtOffset(30f,130f)
+                c.showText("بحث")
+                c.setFont(PDType1Font.HELVETICA,16f)
+                c.appendRawCommands("\n25 TL (alpha) ' 0 0 (beta) \"\n/Span << /ActualText <FEFF0628062D062B> >> BDC (x) Tj [(y)] TJ EMC\n")
+                c.endText()
+            }
+            PDPageContentStream(doc,pg).use {c->
+                c.transform(com.tom_roush.pdfbox.util.Matrix(1.2f,0f,0f,1.2f,40f,400f))
+                c.drawForm(form)
+                c.transform(com.tom_roush.pdfbox.util.Matrix.getTranslateInstance(0f,-200f))
+                c.drawForm(form)
+            }
+            doc.save(src)
+        }
+        val b=PdfEngine.read(src)
+        val runs=PdfEngine.open(src).use {Inline.detect(it,0).spans}
+        log.appendLine("Nested "+runs.map {it.text+"@"+it.bounds.x+","+it.baseline})
+        check(runs.size==8 && runs.count {it.text=="بحث"}==4)
+        val first=runs.first {it.id==0}
+        check(kotlin.math.abs(first.bounds.x-66f)<.05f && kotlin.math.abs(first.baseline-124f)<.05f)
+        val changed=runs.filter {it.id<=3}.fold(b.page){pg,r->pg.redact(r,false)}
+        val out=file("Nested-edited.pdf")
+        PdfEngine.save(src,b.update(changed),out)
+        val remaining=PdfEngine.open(out).use { Inline.detect(it,0).spans }
+        log.appendLine("Remaining "+remaining.map {it.text})
+        check(remaining.size==4 && remaining.count {it.text=="بحث"}==2)
+        check(remaining.any {it.text=="alpha"} && remaining.any {it.text=="beta"})
+        log.appendLine("PASS reused Form CID crop CTM ActualText quotes removal")
+        for((name,expected) in mapOf("Scan" to "Image-only scan","Vector" to "Vector-outlined text","Skew" to "Unsupported PDF text transform")){
+            val sample=file("$name.pdf")
+            if(sample.exists()){
+                val result=PdfEngine.open(sample).use { Inline.detect(it,0) }
+                check(result.spans.isEmpty() && expected in result.notices)
+                log.appendLine("PASS $expected")
+            }
+        }
+        if(file("Form.pdf").isFile){
+            val f=file("Form.pdf")
+            val result=PdfEngine.open(f).use {Inline.detect(it,0)}
+            log.appendLine("Fixture "+result.spans.map {it.text+"@"+it.bounds.x+","+it.baseline}+" "+result.notices)
+            check(result.notices.isEmpty() && result.spans.map {it.text}.containsAll(listOf("بحث","حول","القانون","مرحبا","بالعالم")))
+            val word=result.spans.first {it.text=="بحث"}
+            val book=PdfEngine.read(f)
+            val saved=file("Form-edited.pdf")
+            PdfEngine.save(f,book.update(book.page.withEdit(Change(word,"نص"))),saved)
+            val reopened=PdfEngine.open(saved).use {Inline.detect(it,0).spans}
+            check(reopened.none {it.text=="بحث"} && reopened.any {it.text=="نص"})
+            log.appendLine("PASS four nested form edit and reopen")
+        }
     }
 
     private fun featured(c:Change)=c.formatRange(0,6,c.style.copy(family="Serif",bold=true,
@@ -273,26 +341,44 @@ class PdfChecks:Instrumentation(){
             }
             check(condition())
         }
-        tap(230f,520f)
+        tap(230f,430f)
         expect { s.edit!=null && s.focused }
         check(s.field.selection.length==6)
         log.appendLine("PASS touch word")
         sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
         expect { s.edit==null }
         Thread.sleep(2200)
-        tap(217f,300f)
+        fun control(label:String){
+            var bounds:Rect?=null
+            expect {
+                fun find(node:android.view.accessibility.AccessibilityNodeInfo?):android.view.accessibility.AccessibilityNodeInfo? {
+                    if(node==null)return null
+                    if(node.isVisibleToUser && (node.text?.toString()==label || node.contentDescription?.toString()==label))return node
+                    for(i in 0 until node.childCount)find(node.getChild(i))?.let {return it}
+                    return null
+                }
+                val node=find(uiAutomation.rootInActiveWindow)
+                if(node!=null)bounds=Rect().also {node.getBoundsInScreen(it)}
+                bounds!=null
+            }
+            val rect=requireNotNull(bounds)
+            tap(rect.exactCenterX(),rect.exactCenterY())
+        }
+        control("Annotate")
+        control("Highlight")
         expect { s.tool==Tool.Highlight }
-        tap(230f,520f)
+        tap(230f,430f)
         expect { s.book!!.page.marks.singleOrNull()?.tool==Tool.Highlight && s.edit==null }
         log.appendLine("PASS overlay priority")
         sendKeyDownUpSync(KeyEvent.KEYCODE_ESCAPE)
         expect { s.tool==null }
-        tap(678f,92f)
+        control("More")
+        control("Enhance")
         expect { s.book!!.enhanced && s.book!!.page.marks.size==1 }
         log.appendLine("PASS enhance")
-        tap(295f,92f)
+        control("Undo")
         expect { !s.book!!.enhanced }
-        tap(400f,92f)
+        control("Redo")
         expect { s.book!!.enhanced }
         log.appendLine("PASS touch undo redo")
     }

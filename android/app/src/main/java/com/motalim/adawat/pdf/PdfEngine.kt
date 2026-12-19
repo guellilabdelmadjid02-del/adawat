@@ -47,6 +47,13 @@ object Fonts {
     }
 }
 
+// PDFBox resolves inherited CropBox (or MediaBox) and clips it to the media bounds.
+internal fun PDPage.visibleSheet():Sheet {
+    val crop=cropBox
+    require(crop.width.isFinite() && crop.height.isFinite() && crop.width>0 && crop.height>0)
+    return Sheet(crop.width,crop.height,rotation)
+}
+
 object PdfEngine {
     private val ready by lazy { PDFBoxResourceLoader.init(AdawatApp.instance); true }
     internal fun open(file: File): PDDocument {
@@ -56,7 +63,7 @@ object PdfEngine {
     fun read(file: File) = open(file).use { doc ->
         require(doc.numberOfPages>0 && doc.currentAccessPermission.canModify())
         Book(doc.pages.mapIndexed { i, pg ->
-            Page(i,Sheet(pg.cropBox.width,pg.cropBox.height,pg.rotation))
+            Page(i,pg.visibleSheet())
         })
     }
     fun render(file: File,index: Int,side: Int): Bitmap =

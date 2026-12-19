@@ -19,23 +19,6 @@ import kotlinx.coroutines.*
 @Composable
 fun Panels(s:Session,b:Book){
     val page=b.page
-    Strip {
-        Action(if(s.panel=="Pages")"Pages −" else "Pages +",s.panel=="Pages"){s.panel=if(s.panel=="Pages")"" else "Pages"}
-        Action(if(s.panel=="Objects")"Objects −" else "Objects +",s.panel=="Objects"){s.panel=if(s.panel=="Objects")"" else "Objects"}
-        Action("Find & Replace"){s.commit();s.find=true}
-        Action("Redact",s.removal){s.commit();s.tool=null;s.removal=!s.removal}
-        for(mode in Mode.entries)Action(mode.name,mode==s.mode){s.mode=mode}
-        fun rotate(n:Int){
-            s.commit()
-            val book=s.book!!
-            s.selected=-1
-            val sheet=page.sheet.copy(rotation=(page.sheet.rotation+n+360)%360)
-            s.change(book.update(book.page.copy(sheet=sheet,turned=true)))
-        }
-        Action("⟲ 90°"){rotate(-90)}
-        Action("⟳ 90°"){rotate(90)}
-        Action("180°"){rotate(180)}
-    }
     if(s.panel=="Pages") LazyRow(Modifier.fillMaxWidth().background(SurfaceInk)){
         items(b.pages){ pg->
             var thumb by remember(pg){ mutableStateOf<Bitmap?>(null) }
@@ -43,10 +26,10 @@ fun Panels(s:Session,b:Book){
                 thumb=withContext(Dispatchers.IO){runCatching { PdfEngine.preview(s.source,pg,140) }.getOrNull()}
             }
             Column(Modifier.padding(4.dp).border(1.dp,if(pg==page)Red else Color.Gray).clickable {
-                s.commit();s.selected=-1;s.book=s.book!!.copy(current=pg.index)
+                s.commit();s.selected=-1;s.book=s.book!!.copy(current=pg.index);s.panel=""
             }.padding(5.dp)){
                 thumb?.let {Image(it.asImageBitmap(),null,Modifier.size(58.dp))}
-                Text("Page "+(pg.index+1)+if(pg.turned||pg.marks.isNotEmpty()||pg.edits.isNotEmpty())" •" else "",fontSize=11.sp)
+                Text(tr("Page")+" "+(pg.index+1)+if(pg.turned||pg.marks.isNotEmpty()||pg.edits.isNotEmpty())" •" else "",fontSize=11.sp)
             }
         }
     }
@@ -64,15 +47,15 @@ fun Panels(s:Session,b:Book){
                 drawLine(Color(0xff9297ac),Offset(pos,first),Offset(pos,minOf(size.height,first+step*list.layoutInfo.visibleItemsInfo.size)),3.dp.toPx(),StrokeCap.Round)
             }
         }.padding(horizontal=10.dp,vertical=5.dp),state=list,verticalArrangement=Arrangement.spacedBy(4.dp)){
-        if(page.marks.isEmpty() && page.edits.isEmpty())item { Text("No changes on this page",Modifier.padding(10.dp)) }
+        if(page.marks.isEmpty() && page.edits.isEmpty())item { Text(tr("No changes on this page"),Modifier.padding(10.dp)) }
         itemsIndexed(page.marks){i,m->
-            Text((i+1).toString()+"   "+m.tool.title+"   "+m.value,Modifier.fillMaxWidth()
-                .background(if(i==s.selected)Red else SurfaceInk,RoundedCornerShape(7.dp)).clickable {s.commit();s.selected=i;s.tool=null}
+            Text((i+1).toString()+"   "+tr(m.tool.title)+"   "+m.value,Modifier.fillMaxWidth()
+                .background(if(i==s.selected)Red else SurfaceInk,RoundedCornerShape(7.dp)).clickable {s.commit();s.selected=i;s.tool=null;s.panel="Edit"}
                 .padding(10.dp),maxLines=1,overflow=TextOverflow.Ellipsis)
         }
         items(page.edits.values.toList()){ c->
-            Text(if(c.value.isEmpty())"Removed text" else "Edit    "+c.value,Modifier.fillMaxWidth().clickable {
-                if(page.sheet.rotation==0 && c.value.isNotEmpty()){s.commit();s.tool=null;s.begin(c)}
+            Text(if(c.value.isEmpty())tr("Removed text") else tr("Edit")+"    "+c.value,Modifier.fillMaxWidth().clickable(enabled=c.value.isNotEmpty()) {
+                s.commit();s.tool=null;s.begin(c);s.panel=""
             }.padding(10.dp),maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }
@@ -87,20 +70,20 @@ fun Search(s:Session,b:Book){
     var busy by remember {mutableStateOf(false)}
     var error by remember {mutableStateOf(false)}
     val scope=rememberCoroutineScope()
-    AlertDialog(onDismissRequest={s.find=false},title={Text("Find & Replace",fontSize=20.sp)},text={
+    AlertDialog(onDismissRequest={s.find=false},title={Text(tr("Find & Replace"),fontSize=20.sp)},text={
         Column(Modifier.onPreviewKeyEvent {
             if(it.key==Key.Escape && it.type==KeyEventType.KeyDown){s.find=false;true}else false
         }.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)){
-            OutlinedTextField(query,{query=it},label={Text("Find")},enabled=!busy,singleLine=true)
-            OutlinedTextField(value,{value=it},label={Text("Replace with")},enabled=!busy,singleLine=true)
+            OutlinedTextField(query,{query=it},label={Text(tr("Find"))},enabled=!busy,singleLine=true)
+            OutlinedTextField(value,{value=it},label={Text(tr("Replace with"))},enabled=!busy,singleLine=true)
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 Action("Page",!all){if(!busy)all=false}
                 Action("Document",all){if(!busy)all=true}
             }
-            if(error)Text("Unable to read text")
+            if(error)Text(tr("Unable to read text"))
             if(busy)LinearProgressIndicator()
             preview?.let {
-                Text(it.size.toString()+" matching runs")
+                Text(it.size.toString()+" "+tr("matching runs"))
                 it.take(40).forEach { m->Text("p."+(m.page+1)+"  "+m.before+" → "+m.after.value,fontSize=13.sp) }
             }
         }
@@ -111,7 +94,7 @@ fun Search(s:Session,b:Book){
                 try {
                     preview=withContext(Dispatchers.IO){
                         PdfEngine.open(s.source).use { doc->
-                            b.matches(b.pages.filter { (all||it==b.page)&&it.sheet.rotation==0 }
+                            b.matches(b.pages.filter { all||it==b.page }
                                 .flatMap { Inline.detect(doc,it.index).spans },query,value)
                         }
                     }
@@ -119,9 +102,9 @@ fun Search(s:Session,b:Book){
                 catch(_:Exception){error=true}
                 finally{busy=false}
             }
-        }){Text("Preview")}
-        else TextButton(enabled=preview!!.isNotEmpty(),onClick={s.change(b.replace(preview!!));s.find=false}){Text("Apply")}
-    },dismissButton={TextButton(onClick={s.find=false}){Text("Close")}})
+        }){Text(tr("Preview"))}
+        else TextButton(enabled=preview!!.isNotEmpty(),onClick={s.change(b.replace(preview!!));s.find=false}){Text(tr("Apply"))}
+    },dismissButton={TextButton(onClick={s.find=false}){Text(tr("Close"))}})
 }
 
 @Composable
@@ -130,8 +113,8 @@ fun Removal(s:Session,b:Book,span:Span){
         s.change(b.update(b.page.redact(span,black)))
         s.target=null
     }
-    AlertDialog(onDismissRequest={s.target=null},title={Text("Redact this text?",fontSize=20.sp)},
-        text={Text(span.text+"\n\nThe entire run will be removed. Black out also adds a solid cover.")},
+    AlertDialog(onDismissRequest={s.target=null},title={Text(tr("Redact this text?"),fontSize=20.sp)},
+        text={Text(span.text+"\n\n"+tr("The entire run will be removed. Black out also adds a solid cover."))},
         confirmButton={Action("Black out",true){apply(true)}},
         dismissButton={Action("Remove text"){apply(false)}})
 }

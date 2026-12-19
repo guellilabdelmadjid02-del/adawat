@@ -49,7 +49,7 @@ fun Pt.snap(sheet:Sheet,range:Float)=Pt(if(abs(x-sheet.w/2)<range)sheet.w/2 else
 @Composable
 fun Inspector(style:Style,label:String,apply:(Style)->Unit){
     Strip {
-        Text(label+"  ·  Format",Modifier.padding(horizontal=8.dp),fontSize=12.sp,color=androidx.compose.ui.graphics.Color(0xffffa2b6))
+        Text(tr(label)+"  ·  "+tr("Format"),Modifier.padding(horizontal=8.dp),fontSize=12.sp,color=androidx.compose.ui.graphics.Color(0xffffa2b6))
         Fonts.families.forEach { Action(it,it==style.family){apply(style.copy(family=it))} }
         fun size(n:Float){if(n.isFinite())apply(style.copy(size=n.coerceIn(1f,512f)))}
         Action("−"){size(style.size-1)}
@@ -64,8 +64,8 @@ fun Inspector(style:Style,label:String,apply:(Style)->Unit){
     Strip {
         val colors=listOf(0xff151821.toInt(),-1,0xffbe1944.toInt(),0xff164aad.toInt(),0xffffec72.toInt())
         fun next(value:Int,set:List<Int>)=set[(set.indexOf(value)+1)%set.size]
-        Action("Ink #"+style.ink.toUInt().toString(16).takeLast(6)){apply(style.copy(ink=next(style.ink,colors)))}
-        Action(if(style.fill==0)"No fill" else "Fill #"+style.fill.toUInt().toString(16).takeLast(6)){
+        Action(tr("Ink")+" #"+style.ink.toUInt().toString(16).takeLast(6)){apply(style.copy(ink=next(style.ink,colors)))}
+        Action(if(style.fill==0)"No fill" else tr("Fill")+" #"+style.fill.toUInt().toString(16).takeLast(6)){
             apply(style.copy(fill=next(style.fill,listOf(0)+colors.reversed())))
         }
         Align.entries.forEach { Action(it.name,style.align==it){apply(style.copy(align=it))} }

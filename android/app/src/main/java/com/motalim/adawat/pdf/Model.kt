@@ -104,3 +104,17 @@ fun Mark.onSheet(sheet:Sheet):Bounds{
     val original=sheet.copy(rotation=rotation)
     return Bounds.around(listOf(Pt(box.x,box.y),Pt(box.right,box.bottom)).map { sheet.display(original.pdf(it)) })
 }
+
+internal data class Viewport(val scale:Float,val left:Float,val top:Float,val dx:Float,val dy:Float)
+internal fun Sheet.viewport(width:Int,height:Int,gutter:Float,zoom:Float,editing:Span?=null):Viewport {
+    val fitWidth=max(1f,width-2*gutter)/w
+    val scale=(if(editing!=null)fitWidth else min(fitWidth,max(1f,height-2*gutter)/h))*zoom
+    val x=(width-w*scale)/2
+    val y=(height-h*scale)/2
+    val dx=max(0f,-x)
+    val dy=max(0f,-y)
+    if(editing==null)return Viewport(scale,x,y,dx,dy)
+    val focusX=width/2f-(editing.bounds.x+editing.bounds.w/2)*scale
+    val focusY=height*.36f-editing.baseline*scale
+    return Viewport(scale,focusX.coerceIn(x-dx,x+dx),focusY.coerceIn(y-dy,y+dy),0f,0f)
+}

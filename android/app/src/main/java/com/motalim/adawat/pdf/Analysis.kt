@@ -55,7 +55,7 @@ fun Book.replace(matches:List<Match>):Book {
     return copy(pages=pages.map { pg->groups[pg.index].orEmpty().fold(pg){ acc,m->acc.withEdit(m.after) } })
 }
 fun Page.redact(span:Span,black:Boolean):Page {
-    val cover=if(black)listOf(Mark(Tool.Text,span.bounds,style=Style(fill=0xff000000.toInt()))) else emptyList()
+    val cover=if(black)listOf(Mark(Tool.Text,span.bounds,style=Style(fill=0xff000000.toInt()),rotation=span.rotation)) else emptyList()
     return withEdit(Change(span,"")).copy(marks=marks+cover,redacted=true)
 }
 fun Book.warnings(available:(Style)->Boolean):Set<String> = buildSet {
@@ -68,4 +68,17 @@ fun Book.warnings(available:(Style)->Boolean):Set<String> = buildSet {
         }
         if(p.redacted)add("Flatten removes searchable text from redacted pages. Document metadata is not sanitized.")
     }
+}
+
+internal fun diagnosis(shows:Int,images:Int,paths:Int)=when {
+    shows>0->"Unsupported PDF text encoding or transform"
+    paths>=24->"Vector-outlined text"
+    images>0->"Image-only scan"
+    else->"No text objects"
+}
+
+internal fun String.decodedRun(searchable:Boolean,ascending:Boolean):String {
+    val presentation=any {it in '\uFB50'..'\uFDFF' || it in '\uFE70'..'\uFEFC'}
+    val raw=if((searchable || presentation && ascending) && rightToLeft())reversed() else this
+    return if(presentation)java.text.Normalizer.normalize(raw,java.text.Normalizer.Form.NFKC) else raw
 }
