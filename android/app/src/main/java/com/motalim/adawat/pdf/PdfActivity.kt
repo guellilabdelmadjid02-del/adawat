@@ -36,6 +36,13 @@ val Red=Color(0xffb51f46)
 val SurfaceInk=Color(0xff242632)
 
 class Session:ViewModel(){
+    var mode by mutableStateOf(Mode.Word)
+    var panel by mutableStateOf("")
+    var removal by mutableStateOf(false)
+    var find by mutableStateOf(false)
+    var target by mutableStateOf<Span?>(null)
+    var flatten=false
+    var saved by mutableStateOf<Book?>(null)
     private val history=History<Book>()
     private var typing=History<Pair<Change,TextFieldValue>>()
     var selected by mutableIntStateOf(-1)
@@ -73,9 +80,13 @@ class Session:ViewModel(){
     }
     fun cancel():Boolean {
         when {
+            find->find=false
+            target!=null->target=null
+            removal->removal=false
             edit!=null->edit=null
             tool!=null->tool=null
             selected>=0->selected=-1
+            panel!=""->panel=""
             else->return false
         }
         return true
@@ -153,12 +164,13 @@ class PdfActivity:ComponentActivity(){
             withContext(Dispatchers.IO){
                 val tmp=File.createTempFile("save",".pdf",cacheDir)
                 try {
-                    PdfEngine.save(s.source,snapshot,tmp)
+                    PdfEngine.save(s.source,snapshot,tmp,s.flatten)
                     requireNotNull(contentResolver.openOutputStream(uri,"wt")).use { out ->
                         tmp.inputStream().use { it.copyTo(out) }
                     }
                 } finally { tmp.delete() }
             }
+            s.saved=snapshot
             s.message="Saved PDF"
         }
     }
@@ -174,10 +186,28 @@ class PdfActivity:ComponentActivity(){
                 s.add(mark.copy(image=file))
             }
         }
-        fun save(){s.commit();output.launch(s.source.nameWithoutExtension+"-edited.pdf")}
+        var warnings by remember {mutableStateOf<Set<String>>(emptySet())}
+        fun launch(flatten:Boolean){
+            s.flatten=flatten
+            warnings=emptySet()
+            output.launch(s.source.nameWithoutExtension+if(flatten)"-flat.pdf" else "-edited.pdf")
+        }
+        fun save(){
+            s.commit()
+            warnings=s.book!!.warnings { Fonts.file(it)!=null }
+            if(warnings.isEmpty())launch(false)
+        }
+        if(warnings.isNotEmpty())AlertDialog(onDismissRequest={warnings=emptySet()},title={Text("Preflight")},
+            text={Text(warnings.joinToString("\n"))},confirmButton={TextButton(onClick={launch(false)}){Text("Save")}},
+            dismissButton={if(b.pages.any {it.redacted})TextButton(onClick={launch(true)}){Text("Flatten redactions")}})
+        if(s.find)Search(s,b)
+        s.target?.let { Removal(s,b,it) }
+        if(s.removal || b.pages.any {it.redacted} && s.saved!=b)Text(
+            (if(s.removal)"Removal mode · tap text   " else "")+(if(b.pages.any {it.redacted}&&s.saved!=b)"Redactions pending save" else ""),
+            Modifier.fillMaxWidth().background(Red).padding(4.dp),fontSize=12.sp)
         var tools by remember { mutableStateOf(true) }
         LaunchedEffect(s.saveRequest){if(s.saveRequest>0){s.saveRequest=0;save()}}
-        BackHandler(s.tool!=null || s.edit!=null || s.selected>=0){s.cancel()}
+        BackHandler(s.removal || s.panel!="" || s.tool!=null || s.edit!=null || s.selected>=0){s.cancel()}
         if(s.edit!=null)Strip {
             Action("Apply",true){s.commit()}
             Action("Cancel"){s.edit=null}
@@ -196,18 +226,19 @@ class PdfActivity:ComponentActivity(){
             Action((b.current+1).toString()+" / "+b.pages.size){}
             Action("›"){if(b.current<b.pages.lastIndex){s.commit();s.selected=-1;s.book=s.book!!.copy(current=b.current+1)}}
         }
+        if(tools) Panels(s,b)
         if(tools) Strip {
-            Action("Select",s.tool==null){s.tool=null}
-            Tool.entries.forEach { t->Action("0"+(t.ordinal+1)+" "+t.title,s.tool==t){s.commit();s.selected=-1;s.tool=t} }
+            Action("Select",s.tool==null&&!s.removal){s.tool=null;s.removal=false}
+            Tool.entries.forEach { t->Action("0"+(t.ordinal+1)+" "+t.title,s.tool==t){s.commit();s.selected=-1;s.removal=false;s.tool=t} }
         }
         val page=b.page
         val mark=page.marks.getOrNull(s.selected)
         val style=s.edit?.style ?: mark?.takeIf {it.value.isNotEmpty()}?.style
         if(style!=null)key(s.selected,s.edit?.span){ Inspector(style,if(s.edit!=null)"Inline" else mark!!.tool.title,s::format) }
         val sheet=page.sheet
-        var detection by remember(page.index){mutableStateOf(Detection(emptyList(),emptySet()))}
-        LaunchedEffect(page.index){
-            detection=withContext(Dispatchers.IO){
+        var detection by remember(page.index,sheet.rotation){mutableStateOf(Detection(emptyList(),emptySet()))}
+        LaunchedEffect(page.index,sheet.rotation){
+            detection=if(sheet.rotation!=0)Detection(emptyList(),setOf("Rotated text is read-only")) else withContext(Dispatchers.IO){
                 runCatching { PdfEngine.open(s.source).use { Inline.detect(it,page.index) } }
                     .getOrElse { Detection(emptyList(),setOf("Text unavailable")) }
             }
@@ -273,8 +304,18 @@ class PdfActivity:ComponentActivity(){
                     else if((first.position-end.position).getDistance()<viewConfiguration.touchSlop){
                         if(s.edit!=null)s.commit()
                         else {
-                            s.selected=page.marks.indexOfLast { it.hit(start,5/scale) }
-                            if(s.selected<0)hit(start)?.let { s.begin(page.edits[it.id] ?: Change(it)) }
+                            s.selected=page.marks.indexOfLast { it.hit(sheet.copy(rotation=it.rotation).display(sheet.pdf(start)),5/scale) }
+                            if(s.selected<0 || s.removal)hit(start)?.let {
+                                if(s.removal)s.target=it else {
+                                    val c=page.edits[it.id] ?: Change(it)
+                                    val box=if(page.edits.containsKey(it.id))c.liveBox() else it.bounds
+                                    val fraction=((start.x-box.x)/box.w).coerceIn(0f,1f)
+                                    val offset=Fonts.paint(c.style).breakText(c.value,true,
+                                        (if(c.style.rtl)1-fraction else fraction)*Fonts.paint(c.style).measureText(c.value),null)
+                                    val r=s.mode.range(c.value,offset.coerceAtMost(c.value.lastIndex))
+                                    s.begin(c,TextRange(r.first,r.last+1))
+                                }
+                            }
                         }
                     }
                     trace.clear()
@@ -287,7 +328,7 @@ class PdfActivity:ComponentActivity(){
                     drawLine(Red,at(Pt(sheet.w/2,0f)),at(Pt(sheet.w/2,sheet.h)),1f)
                     drawLine(Red,at(Pt(0f,sheet.h/2)),at(Pt(sheet.w,sheet.h/2)),1f)
                 }
-                val box=s.edit?.liveBox() ?: mark?.box ?: hover?.let { page.edits[it.id]?.liveBox() ?: it.bounds }
+                val box=s.edit?.liveBox() ?: mark?.onSheet(sheet) ?: hover?.let { page.edits[it.id]?.liveBox() ?: it.bounds }
                 box?.let {
                     drawRoundRect(Red,at(Pt(it.x,it.y))-Offset(4f,4f),Size(it.w*scale+8,it.h*scale+8),
                         CornerRadius(7f),style=androidx.compose.ui.graphics.drawscope.Stroke(3f))

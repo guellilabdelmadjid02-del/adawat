@@ -57,7 +57,7 @@ data class Style(
 
 data class Mark(
     val tool: Tool, val box: Bounds, val value: String = "", val style: Style = Style(),
-    val path: List<Pt> = emptyList(), val image: File? = null, val baseline: Float? = null
+    val path: List<Pt> = emptyList(), val image: File? = null, val baseline: Float? = null,val rotation:Int=0
 ) {
     val lineY get() = if (tool == Tool.Underline) box.y else box.y + box.h/2
     fun hit(point: Pt, tolerance: Float): Boolean {
@@ -90,12 +90,17 @@ data class Mark(
                 Tool.Signature -> Style("Serif",18f,italic=true)
                 else -> Style()
             }
-            return Mark(tool,box,style=style,path=if(pen) path.ifEmpty { listOf(a) } else emptyList())
+            return Mark(tool,box,style=style,rotation=page.rotation,path=if(pen) path.ifEmpty { listOf(a) } else emptyList())
         }
     }
 }
-data class Page(val index: Int, val sheet: Sheet, val marks: List<Mark> = emptyList(), val edits: Map<Int,Change> = emptyMap())
+data class Page(val index: Int, val sheet: Sheet, val marks: List<Mark> = emptyList(), val edits: Map<Int,Change> = emptyMap(),val redacted:Boolean=false,val turned:Boolean=false)
 data class Book(val pages: List<Page>, val current: Int = 0, val enhanced: Boolean = false) {
     val page get() = pages[current]
     fun update(page: Page) = copy(pages=pages.toMutableList().apply { this[current]=page })
+}
+
+fun Mark.onSheet(sheet:Sheet):Bounds{
+    val original=sheet.copy(rotation=rotation)
+    return Bounds.around(listOf(Pt(box.x,box.y),Pt(box.right,box.bottom)).map { sheet.display(original.pdf(it)) })
 }

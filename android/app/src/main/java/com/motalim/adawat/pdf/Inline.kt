@@ -109,7 +109,7 @@ object Inline {
     fun detect(doc:PDDocument,index:Int):Detection {
         val scanner=scan(doc,index)
         if(scanner.entries.isEmpty()) scanner.notices+="No editable text · scan may need OCR"
-        return Detection(scanner.entries.map { it.span },scanner.notices)
+        return Detection(scanner.entries.map { it.span }.lines().flatten(),scanner.notices)
     }
 
     // An empty TJ with the original advance removes the bytes while preserving the

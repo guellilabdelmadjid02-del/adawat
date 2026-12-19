@@ -59,4 +59,32 @@ class PdfWorkspaceTest {
         assertNotEquals(-1,style.polish().ink)
         assertEquals(Pt(250f,50f),Pt(249f,50f).snap(page,3f))
     }
+
+    @Test fun numericAndSentenceModes(){
+        val text="ID-11 2026/12/18 31.20. Next!"
+        assertEquals("ID-11",text.substring(Mode.Word.range(text,2)))
+        assertEquals("2026/12/18",text.substring(Mode.Word.range(text,8)))
+        assertEquals("31.20",text.substring(Mode.Word.range(text,19)))
+        assertEquals("ID-11 2026/12/18 31.20.",text.substring(Mode.Sentence.range(text,4)))
+        assertEquals(text.indices,Mode.Line.range(text,2))
+    }
+    @Test fun groupsAndOrdersArabic(){
+        val a=Span(0,0,"نص",Bounds(5f,8f,30f,14f),20f,"Arabic",Style(rtl=true),false)
+        val b=a.copy(id=1,bounds=a.bounds.copy(x=100f),baseline=21f)
+        assertEquals(listOf(b,a),listOf(a,b,a.copy(baseline=50f)).lines().first())
+    }
+    @Test fun previewReplaceAndRedact(){
+        val a=Span(0,0,"draft",Bounds(5f,8f,30f,14f),20f,"Arial",Style(),true)
+        val book=Book(listOf(Page(0,page),Page(1,page)))
+        val matches=book.matches(listOf(a,a.copy(page=1)),"DRAFT","نص")
+        assertEquals(2,matches.size)
+        assertTrue(book.page.edits.isEmpty())
+        val revised=book.replace(matches)
+        assertEquals(2,revised.warnings {false}.size)
+        val black=revised.page.redact(a,true)
+        assertTrue(black.redacted)
+        assertEquals("",black.edits[0]?.value)
+        assertEquals(a.bounds,black.marks.single().box)
+        assertTrue(revised.page.redact(a,false).marks.isEmpty())
+    }
 }

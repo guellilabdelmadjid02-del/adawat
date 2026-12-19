@@ -76,18 +76,33 @@ object PdfEngine {
         } finally { tmp.delete() }
     }
 
-    fun save(file: File,book: Book,dest: File) {
+    fun save(file: File,book: Book,dest: File,flatten:Boolean=false) {
         require(book.pages.isNotEmpty() && file != dest)
         open(file).use { original ->
             PDDocument().use { out ->
                 out.document.version=1.7f
                 val fonts=mutableMapOf<File,PDType0Font>()
                 for(page in book.pages) {
+                    if(flatten && page.redacted){
+                        val bmp=preview(file,page,3000)
+                        try {
+                            val size=com.tom_roush.pdfbox.pdmodel.common.PDRectangle(page.sheet.w,page.sheet.h)
+                            val flat=PDPage(size)
+                            out.addPage(flat)
+                            PDPageContentStream(out,flat).use { c->
+                                c.drawImage(LosslessFactory.createFromImage(out,bmp),0f,0f,page.sheet.w,page.sheet.h)
+                            }
+                        } finally {bmp.recycle()}
+                        continue
+                    }
                     val source=original.getPage(page.index)
                     val draw=Inline.rewrite(original,page)
                     val target=out.importPage(source)
                     target.resources=source.resources ?: PDResources()
-                    Writer(out,target,page.sheet,fonts).append(draw+page.marks)
+                    target.rotation=page.sheet.rotation
+                    for(group in (draw+page.marks).runs()){
+                        Writer(out,target,page.sheet.copy(rotation=group.first().rotation),fonts).append(group)
+                    }
                 }
                 out.save(dest)
             }
@@ -190,4 +205,14 @@ object PdfEngine {
             if(s.underline) c.fillBox(Bounds(left,base+s.size*.07f,width,max(.6f,s.size/16)),s.ink)
         }
     }
+}
+
+
+private fun List<Mark>.runs():List<List<Mark>>{
+    val groups=mutableListOf<MutableList<Mark>>()
+    for(mark in this){
+        if(groups.lastOrNull()?.last()?.rotation!=mark.rotation)groups.add(mutableListOf())
+        groups.last().add(mark)
+    }
+    return groups
 }
