@@ -79,7 +79,9 @@ class PdfChecks:Instrumentation(){
         val edited=page.copy(marks=marks).withEdit(Change(spans[0],"Revised"))
         val saved=file("export.pdf")
         PdfEngine.save(src,book.update(edited),saved)
-        check(saved.inputStream().use { String(it.readBytes().take(8).toByteArray()) }=="%PDF-1.7")
+        val header=ByteArray(8)
+        saved.inputStream().use { check(it.read(header)==8) }
+        check(String(header)=="%PDF-1.7")
         PdfEngine.open(saved).use { doc->
             val text=PDFTextStripper().getText(doc)
             check("Revised" in text && "Editorial" !in text && "Review" in text)
@@ -87,10 +89,12 @@ class PdfChecks:Instrumentation(){
             check(!subset.direct)
             val other=file("fallback.pdf")
             PdfEngine.save(saved,PdfEngine.read(saved).update(Page(0,page.sheet).withEdit(Change(subset,"Updated"))),other)
-            PdfEngine.open(other).use { check("Embedded" !in PDFTextStripper().getText(it)) }
+            PdfEngine.open(other).use { val fallbackText=PDFTextStripper().getText(it)
+                check("Embedded" !in fallbackText && "Updated" in fallbackText) }
         }
         log.appendLine("PASS header/direct/subset")
         val bmp=PdfEngine.render(saved,0,1440)
+        file("export.png").outputStream().use {bmp.compress(Bitmap.CompressFormat.PNG,100,it)}
         fun ink(x:Int,y:Int)=bmp.getPixel(x,y)!=Color.WHITE
         marks.forEach { m->
             val b=m.box
@@ -101,16 +105,76 @@ class PdfChecks:Instrumentation(){
             if(m.tool==Tool.Underline)check((84 until 444).all { x->ink(x,y) })
             if(m.tool==Tool.Comment)check((y..y+60).any { row->(84 until 444).any {x->Color.red(bmp.getPixel(x,row))<120} })
         }
+        val formatted=Change(spans.first(),"Aligned",Style("Serif",19f,underline=true,align=Align.Center))
+        val typography=file("typography.pdf")
+        PdfEngine.save(src,book.update(page.withEdit(formatted)),typography)
+        PdfEngine.open(typography).use { doc->
+            val detected=Inline.detect(doc,0).spans.single {it.text=="Aligned"}
+            check(kotlin.math.abs(detected.style.size-19f)<.05f)
+            check(kotlin.math.abs(detected.baseline-spans.first().baseline)<.05f)
+        }
+        val full=PdfEngine.render(typography,0,1440)
+        val width=Fonts.paint(formatted.style).measureText(formatted.value)
+        val left=formatted.style.left(formatted.span.bounds,width)
+        val row=((formatted.span.baseline+19f*.07f)*3).toInt()+1
+        check(((left*3).toInt()+1 until ((left+width)*3).toInt()-1).all {x->full.getPixel(x,row)!=Color.WHITE})
+        log.appendLine("PASS PDF points and formatted underline")
         val redacted=book.update(page.redact(spans[0],true))
         for(flat in listOf(false,true)){
             val dest=file(if(flat)"flattened.pdf" else "removed.pdf")
             PdfEngine.save(src,redacted,dest,flat)
+            val image=PdfEngine.render(dest,0,960)
+            check(image.getPixel(80,94)==Color.BLACK)
             PdfEngine.open(dest).use {
                 val text=PDFTextStripper().getText(it).trim()
                 check("Editorial" !in text && text.isEmpty()==flat)
                 log.appendLine("PASS flat=$flat characters="+text.length)
             }
         }
+    }
+
+    // Coordinates are for the isolated 840 x 1680, 320 dpi portrait audit fixture.
+    private fun touch(s:Session){
+        fun tap(x:Float,y:Float){
+            val time=android.os.SystemClock.uptimeMillis()
+            for(action in 0..1){
+                val e=android.view.MotionEvent.obtain(time,android.os.SystemClock.uptimeMillis(),action,x,y,0)
+                e.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+                sendPointerSync(e)
+                e.recycle()
+            }
+            waitForIdleSync()
+            Thread.sleep(550)
+        }
+        fun expect(condition:()->Boolean){
+            repeat(80){
+                if(condition())return
+                Thread.sleep(150)
+            }
+            check(condition())
+        }
+        tap(230f,520f)
+        expect { s.edit!=null && s.focused }
+        check(s.field.selection.length==6)
+        log.appendLine("PASS touch word")
+        sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
+        expect { s.edit==null }
+        Thread.sleep(2200)
+        tap(217f,300f)
+        expect { s.tool==Tool.Highlight }
+        tap(230f,520f)
+        expect { s.book!!.page.marks.singleOrNull()?.tool==Tool.Highlight && s.edit==null }
+        log.appendLine("PASS overlay priority")
+        sendKeyDownUpSync(KeyEvent.KEYCODE_ESCAPE)
+        expect { s.tool==null }
+        tap(678f,92f)
+        expect { s.book!!.enhanced && s.book!!.page.marks.size==1 }
+        log.appendLine("PASS enhance")
+        tap(295f,92f)
+        expect { !s.book!!.enhanced }
+        tap(400f,92f)
+        expect { s.book!!.enhanced }
+        log.appendLine("PASS touch undo redo")
     }
 
     private fun details(s:Session,span:Span){
@@ -157,6 +221,7 @@ class PdfChecks:Instrumentation(){
         pause()
         shot("home")
         if(mode=="scale")return
+        if(mode=="touch"){touch(s);return}
         if(mode=="old"||mode=="new"){details(s,spans.first());return}
         val now=android.os.SystemClock.uptimeMillis()
         val event=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_HOVER_MOVE,210f,515f,0)

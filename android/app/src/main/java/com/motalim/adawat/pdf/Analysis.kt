@@ -3,7 +3,7 @@ package com.motalim.adawat.pdf
 import kotlin.math.abs
 
 enum class Mode { Word, Sentence, Line }
-private val word=Regex("""[\p{L}\p{N}\p{M}]+(?:[.,:/_@+-][\p{L}\p{N}\p{M}]+)*""")
+private val word=Regex("""[\p{L}\p{M}\p{N}_]+(?:[./,:@'’+\-٫٬][\p{L}\p{M}\p{N}_]+)*|[^\s]""")
 private val sentence=Regex("""(?s).+?(?:[.!?؟。]+(?=\s|$)|$)""")
 fun Mode.range(text:String,index:Int):IntRange {
     if(this==Mode.Line)return text.indices
@@ -12,15 +12,33 @@ fun Mode.range(text:String,index:Int):IntRange {
 }
 fun List<Span>.lines():List<List<Span>>{
     val rows=mutableListOf<MutableList<Span>>()
-    for(span in sortedBy {it.baseline}){
+    for(span in sortedWith(compareBy({it.page},{it.baseline}))){
         val anchor=rows.lastOrNull()?.firstOrNull()
-        if(anchor==null || abs(anchor.baseline-span.baseline)>minOf(anchor.style.size,span.style.size)*.3f)
+        if(anchor==null || anchor.page!=span.page ||
+            abs(anchor.baseline-span.baseline)>maxOf(1f,minOf(anchor.style.size,span.style.size)*.2f))
             rows.add(mutableListOf())
         rows.last().add(span)
     }
-    return rows.map { row->
-        val rtl=row.count {it.style.rtl}>row.size/2
-        row.sortedBy { if(rtl)-it.bounds.x else it.bounds.x }
+    return rows.flatMap { row->
+        val columns=mutableListOf<MutableList<Span>>()
+        for(run in row.sortedBy {it.bounds.x}){
+            val previous=columns.lastOrNull()?.lastOrNull()
+            if(previous==null || run.bounds.x-previous.bounds.right>2*maxOf(previous.style.size,run.style.size))
+                columns.add(mutableListOf())
+            columns.last().add(run)
+        }
+        columns.onEach { group->
+            if(group.count {it.style.rtl}>group.size/2){
+                group.reverse()
+                var i=0
+                while(i<group.size){
+                    if(group[i].style.rtl){i++;continue}
+                    val start=i
+                    while(i<group.size && !group[i].style.rtl)i++
+                    group.subList(start,i).reverse()
+                }
+            }
+        }
     }
 }
 data class Match(val page:Int,val before:String,val after:Change)

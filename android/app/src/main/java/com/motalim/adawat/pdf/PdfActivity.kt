@@ -259,7 +259,7 @@ class PdfActivity:ComponentActivity(){
             }
             s.message=detection.notices.joinToString(" · ").ifEmpty { s.source.name }
         }
-        var hover by remember(page,s.tool,s.edit?.span,s.removal,s.find,s.panel){mutableStateOf<Span?>(null)}
+        var hover by remember(page,s.tool,s.edit?.span,s.removal,s.find,s.panel,s.mode){mutableStateOf<Bounds?>(null)}
         val mask=s.edit?.span?.let { page.withEdit(Change(it,"")) } ?: page
         var bitmap by remember(mask,b.enhanced){ mutableStateOf<Bitmap?>(null) }
         LaunchedEffect(mask,b.enhanced){
@@ -291,6 +291,20 @@ class PdfActivity:ComponentActivity(){
                 val c=page.edits[span.id]
                 c?.value!="" && (c?.liveBox() ?: span.bounds).has(pt,3/scale)
             }
+            fun select(span:Span,pt:Pt):Pair<Bounds,TextRange>{
+                val c=page.edits[span.id] ?: Change(span)
+                val box=if(page.edits.containsKey(span.id))c.liveBox() else span.bounds
+                val fraction=((pt.x-box.x)/box.w).coerceIn(0f,1f)
+                val paint=Fonts.paint(c.style)
+                val total=paint.measureText(c.value).coerceAtLeast(.001f)
+                val offset=paint.breakText(c.value,true,(if(c.style.rtl)1-fraction else fraction)*total,null)
+                val mode=if(s.removal)Mode.Line else s.mode
+                val range=mode.range(c.value,offset.coerceAtMost(c.value.lastIndex))
+                val start=paint.measureText(c.value,0,range.first)*box.w/total
+                val end=paint.measureText(c.value,0,range.last+1)*box.w/total
+                val x=if(c.style.rtl)box.right-end else box.x+start
+                return box.copy(x=x,w=max(1f,end-start)) to TextRange(range.first,range.last+1)
+            }
             val bmp=bitmap
             if(bmp==null) CircularProgressIndicator(Modifier.align(Alignment.Center))
             else Canvas(Modifier.fillMaxSize()
@@ -300,7 +314,7 @@ class PdfActivity:ComponentActivity(){
                         while(true){
                             val event=awaitPointerEvent()
                             hover=if(s.tool==null && s.edit==null && !s.find && event.type in listOf(PointerEventType.Move,PointerEventType.Enter))
-                                hit(point(event.changes.first().position)) else null
+                                point(event.changes.first().position).let { pt->hit(pt)?.let {select(it,pt).first} } else null
                         }
                     }
                 }.pointerInput(page,s.tool,scale,detection,s.edit?.span,b.enhanced){
@@ -328,12 +342,7 @@ class PdfActivity:ComponentActivity(){
                             if(s.selected<0 || s.removal)hit(start)?.let {
                                 if(s.removal)s.target=it else {
                                     val c=page.edits[it.id] ?: Change(it)
-                                    val box=if(page.edits.containsKey(it.id))c.liveBox() else it.bounds
-                                    val fraction=((start.x-box.x)/box.w).coerceIn(0f,1f)
-                                    val offset=Fonts.paint(c.style).breakText(c.value,true,
-                                        (if(c.style.rtl)1-fraction else fraction)*Fonts.paint(c.style).measureText(c.value),null)
-                                    val r=s.mode.range(c.value,offset.coerceAtMost(c.value.lastIndex))
-                                    s.begin(c,TextRange(r.first,r.last+1))
+                                    s.begin(c,select(it,start).second)
                                 }
                             }
                         }
@@ -348,7 +357,7 @@ class PdfActivity:ComponentActivity(){
                     drawLine(Red,at(Pt(sheet.w/2,0f)),at(Pt(sheet.w/2,sheet.h)),1f)
                     drawLine(Red,at(Pt(0f,sheet.h/2)),at(Pt(sheet.w,sheet.h/2)),1f)
                 }
-                val box=s.edit?.liveBox() ?: mark?.onSheet(sheet) ?: hover?.let { page.edits[it.id]?.liveBox() ?: it.bounds }
+                val box=s.edit?.liveBox() ?: mark?.onSheet(sheet) ?: hover
                 box?.let {
                     val pad=3.dp.toPx()
                     val descent=if(s.edit?.style?.rtl==true)it.h*scale*.18f else 0f

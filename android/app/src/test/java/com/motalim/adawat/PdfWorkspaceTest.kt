@@ -70,7 +70,11 @@ class PdfWorkspaceTest {
     }
     @Test fun groupsAndOrdersArabic(){
         val a=Span(0,0,"نص",Bounds(5f,8f,30f,14f),20f,"Arabic",Style(rtl=true),false)
-        val b=a.copy(id=1,bounds=a.bounds.copy(x=100f),baseline=21f)
+        val b=a.copy(id=1,bounds=a.bounds.copy(x=40f),baseline=21f)
+        val other=b.copy(bounds=b.bounds.copy(x=200f))
+        assertEquals(3,listOf(a,b,other,a.copy(page=1)).lines().size)
+        val mixed=(0..4).map {i->a.copy(id=i,bounds=a.bounds.copy(x=i*31f),style=Style(rtl=i !in 1..2))}
+        assertEquals(listOf(4,3,1,2,0),mixed.lines().single().map {it.id})
         assertEquals(listOf(b,a),listOf(a,b,a.copy(baseline=50f)).lines().first())
     }
     @Test fun previewReplaceAndRedact(){
@@ -86,5 +90,28 @@ class PdfWorkspaceTest {
         assertEquals("",black.edits[0]?.value)
         assertEquals(a.bounds,black.marks.single().box)
         assertTrue(revised.page.redact(a,false).marks.isEmpty())
+    }
+
+    @Test fun rotationKeepsExistingObjectsRegistered(){
+        val mark=Mark.place(Tool.Image,listOf(Pt(50f,60f),Pt(130f,160f)),page)
+        assertEquals(Bounds(540f,50f,100f,80f),mark.onSheet(page.copy(rotation=90)))
+        assertEquals(Bounds(370f,540f,80f,100f),mark.onSheet(page.copy(rotation=180)))
+    }
+    @Test fun undoDocumentSearchTogether(){
+        val span=Span(0,0,"ref-1",Bounds(3f,3f,30f,15f),14f,"Helvetica",Style(),true)
+        val book=Book(listOf(Page(0,page),Page(1,page)),1)
+        val matches=book.matches(listOf(span,span.copy(page=1)),"ref","ID")
+        val history=History<Book>()
+        val updated=history.record(book,book.replace(matches))
+        assertTrue(updated.pages.all {it.edits[0]?.value=="ID-1"})
+        assertEquals(book,history.step(updated,false))
+        assertEquals(updated,history.step(book,true))
+    }
+    @Test fun preflightDistinguishesEmbeddingAndFallback(){
+        val span=Span(0,0,"ref-1",Bounds(3f,3f,30f,15f),14f,"Helvetica",Style(),true)
+        fun warnings(c:Change)=Book(listOf(Page(0,page).withEdit(c))).warnings {false}
+        assertTrue(warnings(Change(span,"abc")).isEmpty())
+        assertEquals(1,warnings(Change(span.copy(direct=false),"abc")).size)
+        assertEquals(2,warnings(Change(span,"عربي",Style(rtl=true))).size)
     }
 }
