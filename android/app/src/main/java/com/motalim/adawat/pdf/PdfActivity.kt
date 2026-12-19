@@ -36,16 +36,62 @@ val Red=Color(0xffb51f46)
 val SurfaceInk=Color(0xff242632)
 
 class Session:ViewModel(){
+    private val history=History<Book>()
+    private var typing=History<Pair<Change,TextFieldValue>>()
+    var selected by mutableIntStateOf(-1)
+    var saveRequest by mutableIntStateOf(0)
+    var focused by mutableStateOf(false)
+    fun change(next:Book){book=history.record(book ?: return,next)}
+    fun type(next:TextFieldValue){
+        val c=edit ?: return
+        val after=c.copy(value=next.text,style=c.style.direction(next.text))
+        if(after!=c)typing.record(c to field,after to next)
+        field=next
+        edit=after
+    }
+    fun format(style:Style){
+        val c=edit
+        if(c!=null){
+            edit=typing.record(c to field,c.copy(style=style) to field).first
+            return
+        }
+        val b=book ?: return
+        val list=b.page.marks.toMutableList()
+        list[selected]=list[selected].copy(style=style)
+        change(b.update(b.page.copy(marks=list)))
+    }
+    fun undo(redo:Boolean){
+        val c=edit
+        if(c!=null){
+            val pair=typing.step(c to field,redo)
+            edit=pair.first
+            field=pair.second
+        } else {
+            selected=-1
+            book=history.step(book ?: return,redo)
+        }
+    }
+    fun cancel():Boolean {
+        when {
+            edit!=null->edit=null
+            tool!=null->tool=null
+            selected>=0->selected=-1
+            else->return false
+        }
+        return true
+    }
     var edit by mutableStateOf<Change?>(null)
     var field by mutableStateOf(TextFieldValue())
     fun begin(change:Change,range:TextRange=TextRange(0,change.value.length)){
+        selected=-1
+        typing=History()
         edit=change
         field=TextFieldValue(change.value,range)
     }
     fun commit(){
         val c=edit ?: return
         val b=book ?: return
-        if(c!=(b.page.edits[c.span.id] ?: Change(c.span))) book=b.update(b.page.withEdit(c))
+        if(c!=(b.page.edits[c.span.id] ?: Change(c.span))) change(b.update(b.page.withEdit(c)))
         edit=null
     }
     lateinit var source:File
@@ -61,14 +107,26 @@ class Session:ViewModel(){
     }
     fun add(mark:Mark){
         val b=book ?: return
-        book=b.update(b.page.copy(marks=b.page.marks+mark))
+        change(b.update(b.page.copy(marks=b.page.marks+mark)))
+        selected=b.page.marks.size
     }
 }
 
 class PdfActivity:ComponentActivity(){
     private val s by lazy { ViewModelProvider(this)[Session::class.java] }
-    override fun onCreate(state:Bundle?){
-        super.onCreate(state)
+    override fun dispatchKeyEvent(event:android.view.KeyEvent):Boolean {
+        if(event.action==android.view.KeyEvent.ACTION_DOWN && s.book!=null){
+            if(event.isCtrlPressed)when(event.keyCode){
+                android.view.KeyEvent.KEYCODE_Z->{s.undo(event.isShiftPressed);return true}
+                android.view.KeyEvent.KEYCODE_Y->{s.undo(true);return true}
+                android.view.KeyEvent.KEYCODE_S->{s.saveRequest++;return true}
+            }
+            if(event.keyCode==android.view.KeyEvent.KEYCODE_ESCAPE && s.cancel())return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+    override fun onCreate(savedInstanceState:Bundle?){
+        super.onCreate(savedInstanceState)
         if(s.book==null) s.work {
             s.book=withContext(Dispatchers.IO){
                 s.source=intent.getStringExtra("staged")?.let { File(it) }
@@ -118,7 +176,8 @@ class PdfActivity:ComponentActivity(){
         }
         fun save(){s.commit();output.launch(s.source.nameWithoutExtension+"-edited.pdf")}
         var tools by remember { mutableStateOf(true) }
-        BackHandler(s.tool!=null || s.edit!=null){s.tool=null;s.edit=null}
+        LaunchedEffect(s.saveRequest){if(s.saveRequest>0){s.saveRequest=0;save()}}
+        BackHandler(s.tool!=null || s.edit!=null || s.selected>=0){s.cancel()}
         if(s.edit!=null)Strip {
             Action("Apply",true){s.commit()}
             Action("Cancel"){s.edit=null}
@@ -126,19 +185,25 @@ class PdfActivity:ComponentActivity(){
         Strip {
             Action("Save",true){save()}
             Action("Export"){save()}
+            Action("Undo"){s.undo(false)}
+            Action("Redo"){s.undo(true)}
             Action("Toolbox",tools){tools=!tools}
+            Action("Enhance",b.enhanced){s.commit();s.change(s.book!!.polish())}
             Action("−"){s.zoom=max(.5f,s.zoom-.25f)}
             Action((s.zoom*100).toInt().toString()+"%"){s.zoom=1f}
             Action("+"){s.zoom=min(4f,s.zoom+.25f)}
-            Action("‹"){if(b.current>0){s.commit();s.book=s.book!!.copy(current=b.current-1)}}
+            Action("‹"){if(b.current>0){s.commit();s.selected=-1;s.book=s.book!!.copy(current=b.current-1)}}
             Action((b.current+1).toString()+" / "+b.pages.size){}
-            Action("›"){if(b.current<b.pages.lastIndex){s.commit();s.book=s.book!!.copy(current=b.current+1)}}
+            Action("›"){if(b.current<b.pages.lastIndex){s.commit();s.selected=-1;s.book=s.book!!.copy(current=b.current+1)}}
         }
         if(tools) Strip {
             Action("Select",s.tool==null){s.tool=null}
-            Tool.entries.forEach { t->Action("0"+(t.ordinal+1)+" "+t.title,s.tool==t){s.commit();s.tool=t} }
+            Tool.entries.forEach { t->Action("0"+(t.ordinal+1)+" "+t.title,s.tool==t){s.commit();s.selected=-1;s.tool=t} }
         }
         val page=b.page
+        val mark=page.marks.getOrNull(s.selected)
+        val style=s.edit?.style ?: mark?.takeIf {it.value.isNotEmpty()}?.style
+        if(style!=null)key(s.selected,s.edit?.span){ Inspector(style,if(s.edit!=null)"Inline" else mark!!.tool.title,s::format) }
         val sheet=page.sheet
         var detection by remember(page.index){mutableStateOf(Detection(emptyList(),emptySet()))}
         LaunchedEffect(page.index){
@@ -150,9 +215,9 @@ class PdfActivity:ComponentActivity(){
         }
         var hover by remember(page,s.tool,s.edit?.span){mutableStateOf<Span?>(null)}
         val mask=s.edit?.span?.let { page.withEdit(Change(it,"")) } ?: page
-        var bitmap by remember(mask){ mutableStateOf<Bitmap?>(null) }
-        LaunchedEffect(mask){
-            try { bitmap=withContext(Dispatchers.IO){PdfEngine.preview(s.source,mask,1800)} }
+        var bitmap by remember(mask,b.enhanced){ mutableStateOf<Bitmap?>(null) }
+        LaunchedEffect(mask,b.enhanced){
+            try { bitmap=withContext(Dispatchers.IO){PdfEngine.preview(s.source,mask,if(b.enhanced)2600 else 1800)} }
             catch(e:CancellationException){throw e}
             catch(_:Exception){s.message="Page could not be rendered"}
         }
@@ -164,7 +229,7 @@ class PdfActivity:ComponentActivity(){
             val top=(constraints.maxHeight-sheet.h*scale)/2+pan.y
             fun point(o:Offset)=Pt((o.x-left)/scale,(o.y-top)/scale)
             fun place(){
-                val mark=Mark.place(s.tool ?: return,trace,sheet)
+                val mark=Mark.place(s.tool ?: return,if(b.enhanced)trace.map { it.snap(sheet,6/scale) } else trace,sheet)
                 when {
                     mark.tool==Tool.Image->{s.pending=mark;image.launch("image/*")}
                     mark.tool.textual && mark.path.isEmpty()->s.pending=mark
@@ -187,7 +252,7 @@ class PdfActivity:ComponentActivity(){
                                 hit(point(event.changes.first().position)) else null
                         }
                     }
-                }.pointerInput(page,s.tool,scale,detection,s.edit?.span){
+                }.pointerInput(page,s.tool,scale,detection,s.edit?.span,b.enhanced){
                 val initial=Offset(left,top)-pan
                 fun local(o:Offset)=Pt((o.x-initial.x-pan.x)/scale,(o.y-initial.y-pan.y)/scale)
                 awaitEachGesture {
@@ -207,7 +272,10 @@ class PdfActivity:ComponentActivity(){
                     if(s.tool!=null)place()
                     else if((first.position-end.position).getDistance()<viewConfiguration.touchSlop){
                         if(s.edit!=null)s.commit()
-                        else hit(start)?.let { s.begin(page.edits[it.id] ?: Change(it)) }
+                        else {
+                            s.selected=page.marks.indexOfLast { it.hit(start,5/scale) }
+                            if(s.selected<0)hit(start)?.let { s.begin(page.edits[it.id] ?: Change(it)) }
+                        }
                     }
                     trace.clear()
                 }
@@ -215,7 +283,11 @@ class PdfActivity:ComponentActivity(){
                 drawImage(bmp.asImageBitmap(),dstOffset=IntOffset(left.roundToInt(),top.roundToInt()),
                     dstSize=IntSize((sheet.w*scale).roundToInt(),(sheet.h*scale).roundToInt()))
                 fun at(p:Pt)=Offset(left+p.x*scale,top+p.y*scale)
-                val box=s.edit?.liveBox() ?: hover?.let { page.edits[it.id]?.liveBox() ?: it.bounds }
+                if(b.enhanced && trace.isNotEmpty()){
+                    drawLine(Red,at(Pt(sheet.w/2,0f)),at(Pt(sheet.w/2,sheet.h)),1f)
+                    drawLine(Red,at(Pt(0f,sheet.h/2)),at(Pt(sheet.w,sheet.h/2)),1f)
+                }
+                val box=s.edit?.liveBox() ?: mark?.box ?: hover?.let { page.edits[it.id]?.liveBox() ?: it.bounds }
                 box?.let {
                     drawRoundRect(Red,at(Pt(it.x,it.y))-Offset(4f,4f),Size(it.w*scale+8,it.h*scale+8),
                         CornerRadius(7f),style=androidx.compose.ui.graphics.drawscope.Stroke(3f))
@@ -228,7 +300,7 @@ class PdfActivity:ComponentActivity(){
             var value by remember(mark){mutableStateOf("")}
             AlertDialog(onDismissRequest={s.pending=null},title={Text(mark.tool.title)},
                 text={OutlinedTextField(value,{value=it},singleLine=true)},
-                confirmButton={TextButton(onClick={if(value.isNotBlank())s.add(mark.copy(value=value));s.pending=null}){Text("Add")}})
+                confirmButton={TextButton(onClick={if(value.isNotBlank())s.add(mark.copy(value=value,style=mark.style.direction(value)));s.pending=null}){Text("Add")}})
         }
     }
 }
@@ -260,11 +332,10 @@ private fun Input(s:Session,c:Change,left:Float,top:Float,scale:Float){
     with(LocalDensity.current){
         val pt=(style.size*scale).toSp()
         BasicTextField(s.field,{ next->
-            s.field=next
-            s.edit=c.copy(value=next.text,style=style.direction(next.text))
+            s.type(next)
         },Modifier.offset {IntOffset((left+box.x*scale).roundToInt(),(top+box.y*scale).roundToInt())}
             .requiredSize((box.w*scale+4).toDp(),(box.h*scale+4).toDp())
-            .focusRequester(focus).onPreviewKeyEvent {
+            .focusRequester(focus).onFocusChanged {s.focused=it.isFocused}.onPreviewKeyEvent {
                 if(it.type!=KeyEventType.KeyDown)false else when(it.key){
                     Key.Enter->{s.commit();true}
                     Key.Escape->{s.edit=null;true}

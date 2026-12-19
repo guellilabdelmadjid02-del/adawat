@@ -39,4 +39,24 @@ class PdfWorkspaceTest {
         assertEquals(Align.Right,rtl.align)
         assertEquals(Align.Left,rtl.direction("abc").align)
     }
+
+    @Test fun branchAndRestoreEverything(){
+        val marks=Tool.entries.map {Mark.place(it,listOf(Pt(10f,10f)),page)}
+        val span=Span(1,1,"One",Bounds(2f,4f,40f,15f),15f,"Helvetica",Style(),true)
+        val a=Book(listOf(Page(0,page),Page(1,page,marks).withEdit(Change(span,"Two"))),1)
+        val b=a.polish().copy(current=0)
+        val stack=History<Book>()
+        stack.record(a,b)
+        assertEquals(a,stack.step(b,false))
+        assertEquals(b,stack.step(a,true))
+        stack.step(b,false)
+        val c=stack.record(a,a.copy(current=0))
+        assertEquals(c,stack.step(c,true))
+    }
+    @Test fun enhanceDoesNotScalePoints(){
+        val style=Style(size=19f,ink=-1)
+        assertEquals(19f,style.polish().size)
+        assertNotEquals(-1,style.polish().ink)
+        assertEquals(Pt(250f,50f),Pt(249f,50f).snap(page,3f))
+    }
 }
