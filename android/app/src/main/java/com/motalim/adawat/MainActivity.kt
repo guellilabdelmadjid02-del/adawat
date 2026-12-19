@@ -84,6 +84,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Home(onFiles: (List<Uri>) -> Unit, onLanguage: (String) -> Unit) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { onFiles(it) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val pdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) context.startActivity(Intent(context, com.motalim.adawat.pdf.PdfActivity::class.java).setData(uri))
+    }
     val sample = remember { Catalog.forMode(WheelMode.Convert, listOf(File("photo.heic"))) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(
@@ -100,6 +104,9 @@ private fun Home(onFiles: (List<Uri>) -> Unit, onLanguage: (String) -> Unit) {
                 Text(L10n.t("Choose Files"), fontSize = 16.sp)
             }
             Spacer(Modifier.height(24.dp))
+            Button(onClick = { pdf.launch(arrayOf("application/pdf")) }, modifier = Modifier.fillMaxWidth()) {
+                Text("PDF Editor")
+            }
             Step(1, "Share any file to Adawat", "In any app, tap Share and choose Adawat. Or open a file with Adawat.")
             Step(2, "Pick Convert, Tools or Actions", "Tap the label in the middle, or the tabs under the wheel.")
             Step(3, "Tap a petal, or slide your finger to it and let go", "Results are saved in an Adawat folder in Pictures, Movies, Music or Download.")

@@ -25,7 +25,7 @@ object Inputs {
                 if (uri.scheme == ContentResolver.SCHEME_FILE) File(uri.path!!).copyTo(target, overwrite = true)
                 else context.contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { input.copyTo(it) } }
                 target
-            }.onFailure { android.util.Log.w("Adawat", "Could not stage $uri", it) }.getOrNull()
+            }.onFailure { android.util.Log.w("Adawat", "Could not stage file") }.getOrNull()
         }
     }
 

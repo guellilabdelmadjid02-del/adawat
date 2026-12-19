@@ -25,6 +25,9 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".pdf.PdfActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- The wheel: shared files, "Open with" and "Edit with" all land here, over whatever app sent them. -->
         <activity
             android:name=".WheelActivity"

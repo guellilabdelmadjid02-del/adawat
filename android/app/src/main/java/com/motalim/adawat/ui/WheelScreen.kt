@@ -142,6 +142,13 @@ fun WheelScreen(model: WheelModel, onRun: (Operation, Map<String, String>) -> Un
                     val operations = remember(mode, staged) { Catalog.forMode(mode, staged) }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         FileChip(staged)
+                        if (staged.singleOrNull()?.extension.equals("pdf", true)) {
+                            val context = androidx.compose.ui.platform.LocalContext.current
+                            androidx.compose.material3.Button(onClick = {
+                                context.startActivity(android.content.Intent(context, com.motalim.adawat.pdf.PdfActivity::class.java)
+                                    .putExtra("staged", staged.single().absolutePath))
+                            }) { Text("PDF Editor") }
+                        }
                         Spacer(Modifier.height(18.dp))
                         Wheel(
                             operations = operations,

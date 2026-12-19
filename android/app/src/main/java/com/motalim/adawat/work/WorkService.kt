@@ -81,11 +81,11 @@ class WorkService : LifecycleService() {
             } catch (e: CancellationException) {
                 Jobs.change(id) { it.copy(finished = true, error = L10n.t("Cancelled")) }
             } catch (e: AdawatException) {
-                android.util.Log.w("Adawat", "$operationId failed: ${e.message}")
+                android.util.Log.w("Adawat", "$operationId failed")
                 Jobs.change(id) { it.copy(finished = true, error = e.message) }
                 notifyDone(id)
             } catch (e: Throwable) {
-                android.util.Log.e("Adawat", "$operationId failed", e)
+                android.util.Log.e("Adawat", "$operationId failed")
                 Jobs.change(id) { it.copy(finished = true, error = L10n.t("Something went wrong: {1}").replace("{1}", e.message ?: e.javaClass.simpleName)) }
                 notifyDone(id)
             } finally {
