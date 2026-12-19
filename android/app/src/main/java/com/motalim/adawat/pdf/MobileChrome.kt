@@ -108,11 +108,14 @@ internal fun MobileDock(s:Session,b:Book,style:Style?,mark:Mark?,save:()->Unit){
     val editing=s.edit!=null
     val config=LocalConfiguration.current
     val compact=config.screenHeightDp<500
+    val keyboard=androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val density=androidx.compose.ui.platform.LocalDensity.current
+    val available=config.screenHeightDp.dp-with(density){WindowInsets.ime.getBottom(density).toDp()}
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=8.dp,vertical=5.dp),
         horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(5.dp)){
         if(panel.isNotEmpty()){
             Column(Modifier.widthIn(max=760.dp).fillMaxWidth()
-                .heightIn(max=(config.screenHeightDp*(if(compact).46f else .43f)).dp)
+                .heightIn(max=(available*(if(compact).46f else .43f)).coerceAtLeast(96.dp))
                 .background(chrome,RoundedCornerShape(18.dp)).verticalScroll(key(panel){rememberScrollState()})
                 .padding(horizontal=10.dp,vertical=if(compact)3.dp else 8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -138,7 +141,7 @@ internal fun MobileDock(s:Session,b:Book,style:Style?,mark:Mark?,save:()->Unit){
                                 }
                             }
                             key(s.selected,s.edit?.span){
-                                Inspector(style,when { !editing->mark!!.tool.title; !s.field.selection.collapsed->"Selection";else->"Inline"},s::format)
+                                Inspector(style,when { !editing->mark!!.tool.title; !s.field.selection.collapsed->"Selection";else->"Inline"},s.edit?.span,s::format)
                             }
                         }
                     }
@@ -178,7 +181,10 @@ internal fun MobileDock(s:Session,b:Book,style:Style?,mark:Mark?,save:()->Unit){
         }
         if(editing)Strip {
             Action("Cancel"){s.edit=null;s.panel=""}
-            Action("Format",panel=="Edit"){s.panel=if(panel=="Edit")"" else "Edit"}
+            Action("Format",panel=="Edit"){
+                if(panel=="Edit"){s.panel="";keyboard?.show()}
+                else {keyboard?.hide();s.panel="Edit"}
+            }
             Action("Apply",true){s.commit();s.panel=""}
         } else {
             val names=listOf("Edit","Annotate","Pages","More")

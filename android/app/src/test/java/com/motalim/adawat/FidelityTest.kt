@@ -45,4 +45,9 @@ class FidelityTest {
         assertEquals("ﺑﺤﺚ",contextual("بحث"))
         assertNull(contextual("بحث ID"))
     }
+    @Test fun visualGlyphsKeepLigaturesAndNumbers(){
+        assertEquals("بحث حول",logicalArabic(listOf("ل","و","ح"," ","ث","بح")))
+        assertEquals("بحث 30-90",logicalArabic(listOf("3","0","-","9","0"," ","ث","بح")))
+        assertEquals("لاختبار",logicalArabic(listOf("ر","ا","ب","ت","خ","لا")))
+    }
 }

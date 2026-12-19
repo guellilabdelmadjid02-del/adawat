@@ -43,6 +43,11 @@ object Fonts {
             else -> "sans-serif"
         },flags)
         if(s.weight!=400 && s.bold==(s.weight>=600))typeface=Typeface.create(typeface,s.weight.coerceIn(1,1000),s.italic)
+        if(s.outlineWidth>0f){
+            style=Paint.Style.FILL_AND_STROKE
+            strokeWidth=s.outlineWidth
+            strokeJoin=Paint.Join.ROUND
+        }
         textScaleX=s.stretch
         letterSpacing=s.tracking/(s.size*s.stretch)
         textSize=s.size

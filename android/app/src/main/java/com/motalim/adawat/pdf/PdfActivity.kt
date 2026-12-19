@@ -299,7 +299,7 @@ class PdfActivity:ComponentActivity(){
             var fallback=false
             try {
                 proof=withContext(Dispatchers.IO){
-                    PdfEngine.preview(s.source,proofPage,2200){ if(it==change.span)fallback=true }
+                    PdfEngine.preview(s.source,proofPage,2200){ if(it.id==change.span.id)fallback=true }
                 }
                 matched=fallback && change.style==change.span.style &&
                     !change.span.fontName.contains(change.style.family,true)
@@ -571,6 +571,8 @@ fun Action(text:String,on:Boolean=false,click:()->Unit){
 }
 
 fun Change.liveBox():Bounds {
+    if(span.id>=0 && wrap==null && value==span.text && style==span.style &&
+        parts.all {it.style.size==style.size && it.style.family==style.family})return span.bounds
     val runs=ranges().map {it to Fonts.paint(it.style)}
     val measured=runs.sumOf {(r,p)->p.measureText(value,r.start,r.end).toDouble()}.toFloat()
     val width=max(style.size*.6f,measured)
@@ -589,6 +591,10 @@ private fun Input(s:Session,c:Change,left:Float,top:Float,scale:Float,proof:Bool
     val focus=remember {FocusRequester()}
     val box=c.liveBox()
     val style=c.style
+    val stretch=if(box==c.span.bounds && style.rtl && c.value.isNotBlank()){
+        val natural=Fonts.paint(style).measureText(c.value)
+        if(natural>0)style.stretch*(box.w/natural).coerceIn(.6f,1.6f) else style.stretch
+    }else style.stretch
     with(LocalDensity.current){
         val pt=(style.size*scale).toSp()
         BasicTextField(s.field,{ next->
@@ -615,7 +621,7 @@ private fun Input(s:Session,c:Change,left:Float,top:Float,scale:Float,proof:Bool
                 }
                 androidx.compose.ui.text.input.TransformedText(styled,androidx.compose.ui.text.input.OffsetMapping.Identity)
             },
-            textStyle=TextStyle(color=if(proof)Color.Transparent else Color(style.ink),textGeometricTransform=TextGeometricTransform(scaleX=style.stretch),fontSize=pt,
+            textStyle=TextStyle(color=if(proof)Color.Transparent else Color(style.ink),textGeometricTransform=TextGeometricTransform(scaleX=stretch),fontSize=pt,
                 fontFamily=FontFamily(Fonts.paint(style).typeface),
                 textDirection=if(style.rtl)TextDirection.Rtl else TextDirection.Ltr,
                 textAlign=if(style.rtl)TextAlign.Right else TextAlign.Left,

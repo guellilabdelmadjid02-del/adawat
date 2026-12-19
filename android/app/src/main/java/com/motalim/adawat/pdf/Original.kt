@@ -154,3 +154,60 @@ internal fun contextual(text:String):String? {
         }
     }
 }
+
+internal data class Glyph(val text:String,val left:Float,val right:Float)
+
+// Replace a complete joining sequence in a multiword Word run. Keep all other
+// bytes and all positioning adjustments. A negative TJ number advances the
+// matrix by the width of a removed glyph without drawing or retaining it.
+internal fun Change.patchWord(font:PDFont,operand:COSBase,glyphs:List<Glyph>):Pair<COSArray,Change>? {
+    if(style!=span.style || wrap!=null || value.isBlank())return null
+    val format=if(parts.isEmpty())null else parts.singleOrNull {it.style!=span.style} ?: return null
+    val state=span.original ?: return null
+    val source=span.text
+    if(state.redrawn || glyphs.asReversed().joinToString(""){it.text}!=source)return null
+    val word=Regex("""[\p{L}\p{M}]+""").findAll(source).firstOrNull {
+        val prefix=source.take(it.range.first)
+        val suffix=source.drop(it.range.last+1)
+        (format==null || format.start==prefix.length && format.end==value.length-suffix.length) &&
+            prefix.length+suffix.length<=value.length && value.startsWith(prefix) && value.endsWith(suffix)
+    } ?: return null
+    val replacement=value.substring(word.range.first,value.length-(source.length-word.range.last-1))
+    if(!word.value.hasArabic() || replacement.any {it.isWhitespace()})return null
+    var pos=source.length
+    val removed=glyphs.map {
+        pos-=it.text.length
+        if(pos<word.range.first && pos+it.text.length>word.range.first ||
+            pos<=word.range.last && pos+it.text.length>word.range.last+1)return null
+        pos in word.range
+    }
+    val selected=glyphs.filterIndexed {i,_->removed[i]}
+    if(selected.isEmpty())return null
+    val box=span.bounds.copy(x=selected.minOf {it.left},w=selected.maxOf {it.right}-selected.minOf {it.left})
+    if(box.w<=0f)return null
+    val out=COSArray()
+    var index=0
+    val items=if(operand is COSArray)operand.toList() else listOf(operand)
+    for(item in items){
+        if(item is COSNumber){out.add(item);continue}
+        if(item !is COSString)return null
+        val bytes=item.bytes
+        val input=ByteArrayInputStream(bytes)
+        var start=0
+        while(input.available()>0){
+            val cursor=bytes.size-input.available()
+            val code=font.readCode(input)
+            if(index>=removed.size)return null
+            if(removed[index++]){
+                if(start<cursor)out.add(COSString(bytes.copyOfRange(start,cursor)))
+                start=bytes.size-input.available()
+                val width=font.getDisplacement(code).x+state.character/state.fontSize
+                if(!width.isFinite())return null
+                out.add(COSFloat(-1000*width))
+            }
+        }
+        if(start<bytes.size)out.add(COSString(bytes.copyOfRange(start,bytes.size)))
+    }
+    if(index!=removed.size)return null
+    return out to copy(span=span.copy(text=word.value,bounds=box),value=replacement,style=format?.style ?: style,parts=emptyList())
+}

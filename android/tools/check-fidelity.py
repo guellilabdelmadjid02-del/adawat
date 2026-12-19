@@ -122,6 +122,38 @@ def verify():
     (ROOT / "metrics.json").write_text(json.dumps(out))
 
 
+def verify_word():
+    """Check the separate Word-export regression fixture, never an arbitrary user PDF."""
+    source = "test-c/Word"
+    results = []
+    for label in ("Word-edited", "Word-colored"):
+        for engine in ("MuPDF", "PDFium"):
+            clip = (286, 64, 565, 122)
+            width, height, before = render(source, clip, engine)
+            _, _, after = render("test-c/" + label, clip, engine)
+            # Everything to the left of the edited word (including 30-90)
+            # must remain byte-identical in each renderer.
+            for i in range(0, len(before), width*3):
+                assert before[i:i+648*3] == after[i:i+648*3]
+            original = measure((width, height, before), (648, 0, 835, 170))
+            saved = measure((width, height, after), (648, 0, 835, 170))
+            assert delta(original[0], saved[0]) == 0
+            if label == "Word-edited":
+                assert delta(original[1], saved[1]) <= 2
+                assert abs(original[2]-saved[2]) <= 2
+            combined = b"".join(
+                before[i:i+width*3] + b"\x17\x19\x25"*10 + after[i:i+width*3]
+                for i in range(0, len(before), width*3)
+            )
+            image = pdf.Pixmap(pdf.csRGB, width*2+10, height, combined, False)
+            image.save(ROOT / f"test-c/{label}-{engine}.png")
+            results.append([label, engine, original[2], saved[2], original[3], saved[3]])
+    path = ROOT / "test-c/Word-edited.pdf"
+    with pdf.open(path) as doc, pdfium.PdfDocument(str(path)) as other:
+        assert "بيت" in doc[0].get_text() and "بيت" in other[0].get_textpage().get_text_range()
+    (ROOT / "test-c/word-metrics.json").write_text(json.dumps(results))
+
+
 if __name__ == "__main__":
     ROOT.mkdir(parents=True, exist_ok=True)
-    {"fixture": fixture, "verify": verify}[sys.argv[1]]()
+    {"fixture": fixture, "verify": verify, "verify-word": verify_word}[sys.argv[1]]()

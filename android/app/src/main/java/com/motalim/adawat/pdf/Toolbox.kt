@@ -2,6 +2,13 @@ package com.motalim.adawat.pdf
 
 import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.*
 import androidx.compose.ui.*
 import androidx.compose.ui.unit.*
@@ -47,9 +54,41 @@ fun Pt.snap(sheet:Sheet,range:Float)=Pt(if(abs(x-sheet.w/2)<range)sheet.w/2 else
     if(abs(y-sheet.h/2)<range)sheet.h/2 else y)
 
 @Composable
-fun Inspector(style:Style,label:String,apply:(Style)->Unit){
+private fun ColorPicker(label:String,value:Int,source:Int?,canClear:Boolean=false,apply:(Int)->Unit){
+    var expanded by remember {mutableStateOf(false)}
+    val palette=listOfNotNull(source,0xff151821.toInt(),0xff1b365d.toInt(),0xff2b2b2b.toInt(),
+        0xffbe1944.toInt(),0xff164aad.toInt(),0xffffec72.toInt(),-1).distinct()
+    val shape=RoundedCornerShape(10.dp)
+    Box {
+        Row(Modifier.clip(shape).background(SurfaceInk).clickable {expanded=true}
+            .heightIn(min=48.dp).padding(horizontal=12.dp),
+            horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+            Box(Modifier.size(20.dp).background(Color(value),CircleShape).border(1.dp,Color.LightGray,CircleShape))
+            Text(tr(if(canClear && value==0)"No fill" else label),fontSize=13.sp)
+            Text("▾",color=Color.LightGray)
+        }
+        DropdownMenu(expanded,{expanded=false}){
+            palette.filter {it!=0}.forEach {rgb->
+                DropdownMenuItem(text={Text("#"+rgb.toUInt().toString(16).takeLast(6).uppercase())},
+                    leadingIcon={Box(Modifier.size(22.dp).background(Color(rgb),CircleShape).border(1.dp,Color.LightGray,CircleShape))},
+                    trailingIcon={if(rgb==value)Text("✓")},onClick={apply(rgb);expanded=false})
+            }
+            if(canClear)DropdownMenuItem(text={Text(tr("No fill"))},onClick={apply(0);expanded=false})
+        }
+    }
+}
+
+@Composable
+fun Inspector(style:Style,label:String,source:Span?,apply:(Style)->Unit){
+    Row(Modifier.fillMaxWidth().padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
+        Column(Modifier.weight(1f)){
+            Text(tr(label)+"  ·  "+tr("Format"),fontSize=12.sp,color=Color(0xffffa2b6))
+            if(source!=null)Text(source.fontName.substringAfter('+'),fontSize=13.sp,
+                maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        if(source!=null && style!=source.style)Action("Original style"){apply(source.style)}
+    }
     Strip {
-        Text(tr(label)+"  ·  "+tr("Format"),Modifier.padding(horizontal=8.dp),fontSize=12.sp,color=androidx.compose.ui.graphics.Color(0xffffa2b6))
         Fonts.families.forEach { Action(it,it==style.family){apply(style.copy(family=it))} }
         fun size(n:Float){if(n.isFinite())apply(style.copy(size=n.coerceIn(1f,512f)))}
         Action("−"){size(style.size-1)}
@@ -62,12 +101,10 @@ fun Inspector(style:Style,label:String,apply:(Style)->Unit){
         Action("U",style.underline){apply(style.copy(underline=!style.underline))}
     }
     Strip {
-        val colors=listOf(0xff151821.toInt(),-1,0xffbe1944.toInt(),0xff164aad.toInt(),0xffffec72.toInt())
-        fun next(value:Int,set:List<Int>)=set[(set.indexOf(value)+1)%set.size]
-        Action(tr("Ink")+" #"+style.ink.toUInt().toString(16).takeLast(6)){apply(style.copy(ink=next(style.ink,colors)))}
-        Action(if(style.fill==0)"No fill" else tr("Fill")+" #"+style.fill.toUInt().toString(16).takeLast(6)){
-            apply(style.copy(fill=next(style.fill,listOf(0)+colors.reversed())))
-        }
+        ColorPicker("Ink",style.ink,source?.style?.ink){apply(style.copy(ink=it))}
+        ColorPicker("Fill",style.fill,source?.style?.fill,true){apply(style.copy(fill=it))}
+    }
+    Strip {
         Align.entries.forEach { Action(it.name,style.align==it){apply(style.copy(align=it))} }
         Action("RTL",style.rtl){apply(style.copy(rtl=true,align=Align.Right))}
         Action("LTR",!style.rtl){apply(style.copy(rtl=false,align=Align.Left))}

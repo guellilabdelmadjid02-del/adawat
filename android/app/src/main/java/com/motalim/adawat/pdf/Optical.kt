@@ -5,7 +5,7 @@ import android.graphics.RectF
 import android.graphics.Path
 import kotlin.math.*
 
-internal data class Ink(val rgb:Int,val height:Int,val coverage:Float)
+internal data class Ink(val rgb:Int,val height:Int,val thickness:Float)
 
 // Estimate paper from the most frequent local color, then measure foreground
 // pixels away from it. Never copy or repaint the paper.
@@ -19,24 +19,28 @@ internal fun Bitmap.ink():Ink? {
     fun distance(c:Int)=maxOf(abs((c and 255)-(paper and 255)),
         abs(((c shr 8) and 255)-((paper shr 8) and 255)),
         abs(((c shr 16) and 255)-((paper shr 16) and 255)))
-    val threshold=max(12,pixels.maxOf(::distance)/3)
+    val threshold=max(12,pixels.maxOf(::distance)/2)
     var top=height
     var bottom=-1
     var ink=paper
     var count=0
+    var perimeter=0
     for((i,c) in pixels.withIndex())if(distance(c)>threshold){
         top=min(top,i/width)
         bottom=max(bottom,i/width)
         if(ink==paper || colors[bucket(c)]>colors[bucket(ink)])ink=c
         count++
+        perimeter+=4
+        if(i%width!=0 && distance(pixels[i-1])>threshold)perimeter-=2
+        if(i>=width && distance(pixels[i-width])>threshold)perimeter-=2
     }
-    return if(bottom<top)null else Ink(ink,bottom-top+1,count.toFloat()/((bottom-top+1)*width))
+    return if(bottom<top)null else Ink(ink,bottom-top+1,2f*count/perimeter)
 }
 
 internal fun Change.matchedMarks(sample:(Span)->Bitmap?):List<Mark>{
     val state=span.original
     var matched=style
-    if(state!=null && parts.isEmpty() && style==span.style){
+    if(state!=null && parts.isEmpty() && style.copy(ink=span.style.ink,fill=span.style.fill,underline=span.style.underline)==span.style){
         val p=Fonts.paint(style)
         val ratio=64f/style.size
         p.textSize=64f
@@ -52,14 +56,36 @@ internal fun Change.matchedMarks(sample:(Span)->Bitmap?):List<Mark>{
         path.computeBounds(bounds,true)
         val src=sample(span)
         val height=src?.height ?: 1
+        val width=src?.width ?: 1
         val measured=try {src?.ink()} finally {src?.recycle()}
         val target=measured?.let {it.height*span.bounds.h/height}
-        val optical=if(target!=null && bounds.height()>0)(target*ratio/bounds.height()).coerceIn(.82f,1.18f) else 1f
+        val optical=if(target!=null && bounds.height()>0)(target*ratio/bounds.height()).coerceIn(.70f,1.22f) else 1f
         val advance=p.measureText(reference)/ratio
         val stretch=if(advance>0)(span.bounds.w/(advance*optical)).coerceIn(.72f,1.32f) else 1f
         matched=style.copy(size=style.size*optical,stretch=style.stretch*stretch,
-            ink=if(state.sample && measured!=null)measured.rgb else style.ink,
+            ink=if(state.sample && style.ink==span.style.ink && measured!=null)measured.rgb else style.ink,
             bold=style.bold || state.rendering==2 && state.strokeWidth>style.size*.018f)
+        // Compare actual shaped ink on the same raster grid. Only thicken a
+        // measurably lighter bold Arabic substitute, without stroking its holes.
+        if(fit && matched.bold && measured!=null && width>8 && height>8){
+            val test=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
+            val thickness=try {
+                test.eraseColor(android.graphics.Color.WHITE)
+                val face=Fonts.paint(matched).apply {color=android.graphics.Color.BLACK}
+                val contours=Path()
+                face.getTextPath(value,0,value.length,0f,0f,contours)
+                android.graphics.Canvas(test).apply {
+                    scale(width/span.bounds.w,height/span.bounds.h)
+                    translate(matched.left(span.bounds,face.measureText(value))-span.bounds.x,span.baseline-span.bounds.y)
+                    drawPath(contours,face)
+                }
+                test.ink()?.thickness
+            }finally{test.recycle()}
+            if(thickness!=null && measured.thickness>thickness*1.04f){
+                val extra=((measured.thickness-thickness)*span.bounds.h/height).coerceAtMost(matched.size*.035f)
+                matched=matched.copy(outlineWidth=extra,size=matched.size*(1-extra/target!!.coerceAtLeast(1f)).coerceAtLeast(.96f))
+            }
+        }
     }
     val mark=mark().copy(style=matched)
     if(wrap==null && '\n' !in value)return listOf(mark)

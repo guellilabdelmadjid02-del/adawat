@@ -52,7 +52,7 @@ class PdfChecks:Instrumentation(){
             val spans=PdfEngine.open(src).use { Inline.detect(it,0).spans }
             check(spans.size==3 && spans[0].baseline==56f)
             log.appendLine("PASS detection")
-            if(mode=="swap"){swaps()}else if(mode=="pinch"){pinch(src)}else if(mode=="forms"){verifyForms()}else if(mode=="wheel"){
+            if(mode=="word"){word()}else if(mode=="swap"){swaps()}else if(mode=="pinch"){pinch(src)}else if(mode=="forms"){verifyForms()}else if(mode=="wheel"){
                 verifyWheel(src)
             }else if(mode=="reopen"){
                 val saved=file("arabic-vector.pdf")
@@ -134,6 +134,36 @@ class PdfChecks:Instrumentation(){
             check(reopened.none {it.text=="بحث"} && reopened.any {it.text=="نص"})
             log.appendLine("PASS four nested form edit and reopen")
         }
+    }
+
+    // Local Word-export fixture, kept outside source control like Style.pdf.
+    private fun word(){
+        val file=file("Word.pdf")
+        val book=PdfEngine.read(file)
+        fun detect(f:File)=PdfEngine.open(f).use {Inline.detect(it,0)}
+        val detection=detect(file)
+        log.appendLine(detection.spans.map {it.text}.toString())
+        check(detection.notices.isEmpty())
+        val title=detection.spans.single {it.text.trim()=="بحث حول القانون"}
+        check(title.style.bold && title.style.rtl && title.style.family=="Naskh")
+        val change=Change(title,title.text.replace("بحث","بيت"))
+        val saved=file("Word-edited.pdf")
+        PdfEngine.save(file,book.update(book.page.withEdit(change)),saved)
+        val after=detect(saved).spans
+        log.appendLine(after.map {it.text}.toString())
+        check(after.none {"بحث" in it.text})
+        val replacement=after.single {"بيت" in it.text}
+        val preserved=after.single {"حول القانون" in it.text}
+        check(preserved.fontName==title.fontName && preserved.style.ink==title.style.ink)
+        check(kotlin.math.abs(title.baseline-replacement.baseline)<.5f)
+        check(after.any {"نموذج" in it.text} && after.any {"لاختبار" in it.text})
+        val tinted=Change(title).formatRange(0,3,title.style.copy(ink=0xffbe1944.toInt()))
+        val colored=file("Word-colored.pdf")
+        PdfEngine.save(file,book.update(book.page.withEdit(tinted)),colored)
+        val formatted=detect(colored).spans
+        check(formatted.any {it.text.trim()=="حول القانون" && it.fontName==title.fontName})
+        check(formatted.any {it.text=="بحث" && it.style.ink==0xffbe1944.toInt()})
+        log.appendLine("PASS Word Arabic cluster order, fallback, adjacent original font and baseline")
     }
 
     private fun swaps(){

@@ -13,6 +13,10 @@ internal fun PDPageContentStream.outline(paint:Paint,text:String,x:Float,y:Float
     val path=Path()
     paint.getTextPath(text,0,text.length,0f,0f,path)
     if(path.isEmpty)return false
+    if(paint.style==Paint.Style.FILL_AND_STROKE){
+        val filled=Path()
+        if(paint.getFillPath(path,filled))path.set(filled)
+    }
     val segments=path.asComposePath().iterator(PathIterator.ConicEvaluation.AsQuadratics,.01f)
     val points=FloatArray(8)
     fun px(i:Int)=x+points[i]

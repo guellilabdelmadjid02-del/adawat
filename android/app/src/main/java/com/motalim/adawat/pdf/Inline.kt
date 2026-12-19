@@ -28,7 +28,7 @@ fun Style.direction(text:String):Style {
     return if(rtl==right || text.isBlank()) this else copy(rtl=right,align=if(right)Align.Right else Align.Left)
 }
 
-private data class Entry(val span:Span,val font:PDFont,val advance:Float,val outlined:Boolean=false,val encoding:Encoding)
+private data class Entry(val span:Span,val font:PDFont,val advance:Float,val outlined:Boolean=false,val encoding:Encoding,val visual:List<Glyph>)
 private val operators=setOf("Tj","TJ","'","\"")
 
 // Each invocation has its own operator sequence, even for reused form resources.
@@ -37,7 +37,7 @@ private class Invocation {
     val shows=mutableListOf<Int>()
     val marked=mutableListOf<Int>()
 }
-private data class Content(val first:Int,val actual:String?,val outlined:Boolean,val marker:Int)
+private data class Content(val first:Int,val actual:String?,val outlined:Boolean,val marker:Int,val ordering:Boolean)
 
 private class UnicodeFallback {
     // Some PDF producers subset OpenType/CFF without a cmap, retaining only
@@ -83,6 +83,7 @@ private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
     val notices=linkedSetOf<String>()
     private val codes=mutableMapOf<COSDictionary,Encoding>()
     private val glyphs=mutableListOf<String>()
+    private val positions=mutableListOf<Glyph>()
     private val decoder=UnicodeFallback()
     val root=Invocation()
     private var stream=root
@@ -163,6 +164,7 @@ private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
         lastX=x
         endX=max(endX,x+m.scalingFactorX*displacement.x)
         val decoded=decoder.decode(font,code,unicode)
+        positions+=Glyph(decoded,x,x+m.scalingFactorX*displacement.x)
         glyphs.add(decoded)
         value.append(decoded)
     }
@@ -200,7 +202,8 @@ private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
                     else->null
                 } else null
                 stream.marked.add(marker)
-                stack+=Content(ordinal,props?.getString("ActualText"),args.firstOrNull()==arabicTag,marker++)
+                stack+=Content(ordinal,props?.getString("ActualText"),args.firstOrNull()==arabicTag,marker++,
+                    props?.getNameAsString("TagSuspect")=="Ordering" || args.firstOrNull()==COSName.getPDFName("ReversedChars"))
                 return
             }
             "EMC"->{closeContent();return}
@@ -212,6 +215,7 @@ private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
         face=null
         value.clear()
         glyphs.clear()
+        positions.clear()
         inside=true
         try {super.processOperator(op,args)} finally {inside=false}
         val m=start ?: return
@@ -238,7 +242,8 @@ private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
             notices+="Unsupported PDF text encoding"
             return
         }
-        val text=value.toString().decodedRun(searchable, lastX>origin.x)
+        val visual=!actual && !searchable && lastX>origin.x && stack.any {it.ordering} && value.toString().hasArabic()
+        val text=if(visual)logicalArabic(glyphs) else value.toString().decodedRun(searchable, lastX>origin.x)
         val size=m.scalingFactorY
         val base=origin.y
         val x=minX
@@ -278,7 +283,7 @@ private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
             return
         }
         val bounds=Bounds(x,base-size*.82f,endX-x,size*1.08f)
-        val entry=Entry(Span(id,pageNumber,text,bounds,base,name,style,canEncode,spacing,orientation,original),font,advance,searchable,encoding)
+        val entry=Entry(Span(id,pageNumber,text,bounds,base,name,style,canEncode,spacing,orientation,original),font,advance,searchable,encoding,if(visual)positions.toList() else emptyList())
         entries+=entry
         raw[id]=entry
     }
@@ -375,8 +380,13 @@ object Inline {
                     continue
                 }
                 val direct=entry.encoding.replace(entry.font,change,tokens[i-1] as COSBase,entry.advance)
-                if(direct==null && change.value.isNotEmpty())draw+=change.matchedMarks(sample)
-                tokens[i-1]=direct ?: COSArray().apply {add(COSFloat(-entry.advance))}
+                val partial=if(direct==null && entry.visual.isNotEmpty())
+                    change.patchWord(entry.font,tokens[i-1] as COSBase,entry.visual) else null
+                if(direct==null){
+                    val redraw=partial?.second ?: change
+                    if(redraw.value.isNotBlank())draw+=redraw.matchedMarks(sample)
+                }
+                tokens[i-1]=direct ?: partial?.first ?: COSArray().apply {add(COSFloat(-entry.advance))}
                 tokens[i]=Operator.getOperator("TJ")
                 count++
             }

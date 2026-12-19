@@ -82,3 +82,18 @@ internal fun String.decodedRun(searchable:Boolean,ascending:Boolean):String {
     val raw=if((searchable || presentation && ascending) && rightToLeft())reversed() else this
     return if(presentation)java.text.Normalizer.normalize(raw,java.text.Normalizer.Form.NFKC) else raw
 }
+
+// Word marks visual-order text with /TagSuspect /Ordering. Reverse the
+// glyph clusters, preserving multi-letter ToUnicode mappings and LTR islands.
+internal fun logicalArabic(clusters:List<String>):String {
+    val logical=clusters.reversed().toMutableList()
+    var start=0
+    while(start<logical.size){
+        if(logical[start].hasArabic() || logical[start].isBlank()){start++;continue}
+        var end=start+1
+        while(end<logical.size && !logical[end].hasArabic() && logical[end].isNotBlank())end++
+        logical.subList(start,end).reverse()
+        start=end
+    }
+    return logical.joinToString("").decodedRun(false,false)
+}

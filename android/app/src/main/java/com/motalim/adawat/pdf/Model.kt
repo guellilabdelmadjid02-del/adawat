@@ -46,7 +46,7 @@ data class Style(
     val family: String = "Sans", val size: Float = 14f, val bold: Boolean = false,
     val italic: Boolean = false, val underline: Boolean = false,
     val ink: Int = 0xff151821.toInt(), val fill: Int = 0,
-    val align: Align = Align.Left, val rtl: Boolean = false, val stretch:Float=1f, val tracking:Float=0f, val weight:Int=400
+    val align: Align = Align.Left, val rtl: Boolean = false, val stretch:Float=1f, val tracking:Float=0f, val weight:Int=400, val outlineWidth:Float=0f
 ) {
     fun left(b: Bounds, width: Float) = when (align) {
         Align.Left -> b.x
