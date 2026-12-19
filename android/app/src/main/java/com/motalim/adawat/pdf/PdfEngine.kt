@@ -87,6 +87,7 @@ object PdfEngine {
             PDDocument().use { out ->
                 out.document.version=1.7f
                 val fonts=mutableMapOf<File,PDType0Font>()
+                val search=SearchText(out)
                 for(page in book.pages) {
                     if(flatten && page.redacted){
                         val bmp=preview(file,page,3000)
@@ -106,7 +107,7 @@ object PdfEngine {
                     target.resources=source.resources ?: PDResources()
                     target.rotation=page.sheet.rotation
                     for(group in (draw+page.marks).runs()){
-                        Writer(out,target,page.sheet.copy(rotation=group.first().rotation),fonts).append(group)
+                        Writer(out,target,page.sheet.copy(rotation=group.first().rotation),fonts,search).append(group)
                     }
                 }
                 out.save(dest)
@@ -115,7 +116,7 @@ object PdfEngine {
     }
 
     private class Writer(val doc: PDDocument,val page: PDPage,val sheet: Sheet,
-                         val fonts: MutableMap<File,PDType0Font>) {
+                         val fonts: MutableMap<File,PDType0Font>,val search:SearchText) {
         // Map display-space bottom-left to the unrotated crop box, including nonzero origins.
         fun append(marks: List<Mark>) {
             if (marks.isEmpty()) return
@@ -178,15 +179,15 @@ object PdfEngine {
             fill()
         }
         private fun text(c: PDPageContentStream,m: Mark) {
-            if(m.parts.isNotEmpty() || (m.value.isNotEmpty() && java.text.Bidi.requiresBidi(m.value.toCharArray(),0,m.value.length) && !m.style.rtl)){
-                val runs=m.visualParts()
+            if(m.parts.isNotEmpty() || m.value.hasArabic() || java.text.Bidi.requiresBidi(m.value.toCharArray(),0,m.value.length)){
+                val runs=m.visualParts().flatMap {search.segments(m,it)}
                 val widths=runs.map {Fonts.paint(it.style).measureText(m.value,it.start,it.end)}
                 val line=m.baseline ?: (m.box.y-runs.minOf {Fonts.paint(it.style).ascent()})
                 var left=m.style.left(m.box,widths.sum())
                 runs.forEachIndexed {i,r->
                     val paint=Fonts.paint(r.style)
                     val box=Bounds(left,line+paint.ascent(),widths[i],paint.descent()-paint.ascent())
-                    piece(c,m.copy(value=m.value.substring(r.start,r.end),style=r.style,
+                    piece(c,m.copy(value=search.display(m,r),style=r.style,
                         baseline=line,box=box,parts=emptyList()),widths[i])
                     left+=widths[i]
                 }
@@ -197,12 +198,17 @@ object PdfEngine {
             val b=m.box
             val paint=Fonts.paint(s)
             val base=m.baseline ?: (b.y-paint.ascent())
-            val font=if(s.rtl || m.value.any { it.code>255 }) null else Fonts.file(s)?.let {
+            // Naskh may have no Latin glyphs. Match Android's fallback for identifiers.
+            val latin=if(s.family=="Naskh" && m.value.all {it.code<=255})s.copy(family="Sans") else s
+            val face=Fonts.file(latin) ?: if(s.family=="Naskh")Fonts.file(latin.copy(family="Serif")) else null
+            val font=if(s.rtl || m.value.any { it.code>255 }) null else face?.let {
                 runCatching { fonts.getOrPut(it) { PDType0Font.load(doc,it) } }.getOrNull()
             }
             val advance=font?.let { runCatching { it.getStringWidth(m.value)*s.size/1000 }.getOrNull() }
             val width=targetWidth ?: advance ?: paint.measureText(m.value)
             val left=s.left(b,width)
+            val arabic=m.value.hasArabic()
+            if(arabic)c.beginMarkedContent(arabicTag)
             if(s.fill!=0) c.fillBox(Bounds(min(b.x,left),b.y,max(b.w,width),max(b.h,s.size*1.2f)),s.fill)
             if(m.value.isBlank()) return
             if(font!=null && advance!=null) {
@@ -226,7 +232,9 @@ object PdfEngine {
                     bitmap.recycle()
                 }
             }
+            if(arabic)search.write(c,m,left,sheet.h-base,width)
             if(s.underline) c.fillBox(Bounds(left,base+s.size*.07f,width,max(.6f,s.size/16)),s.ink)
+            if(arabic)c.endMarkedContent()
         }
     }
 }

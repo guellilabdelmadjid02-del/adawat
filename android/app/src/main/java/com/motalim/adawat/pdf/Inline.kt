@@ -28,13 +28,14 @@ fun Style.direction(text:String):Style {
     return if(rtl==right || text.isBlank()) this else copy(rtl=right,align=if(right)Align.Right else Align.Left)
 }
 
-private data class Entry(val span:Span,val font:PDFont,val advance:Float)
+private data class Entry(val span:Span,val font:PDFont,val advance:Float,val outlined:Boolean=false)
 private val operators=setOf("Tj","TJ","'","\"")
 
 // Count only top-level show operators. Never flatten a nested form into its caller's token list.
 private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
     val entries=mutableListOf<Entry>()
     val notices=linkedSetOf<String>()
+    private var outlined=false
     private var ordinal=0
     private var inside=false
     private val value=StringBuilder()
@@ -60,6 +61,8 @@ private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
     }
 
     override fun processOperator(op:Operator,args:MutableList<COSBase>){
+        if(op.name=="BMC" || op.name=="BDC")outlined=op.name=="BMC" && args.singleOrNull()==arabicTag
+        if(op.name=="EMC")outlined=false
         if(inside || op.name !in operators){super.processOperator(op,args);return}
         val id=ordinal++
         start=null
@@ -76,18 +79,20 @@ private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
             return
         }
         val state=graphicsState.textState
-        if(!state.renderingMode.isFill || state.renderingMode.isClip || before==null ||
+        val searchable=outlined && state.renderingMode==com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode.NEITHER
+        if((!state.renderingMode.isFill && !searchable) || state.renderingMode.isClip || before==null ||
             op.name !in setOf("Tj","TJ") || '\uFFFD' in value){
             notices+="Unsupported text operator or encoding"
             return
         }
+        if(searchable && value.toString().rightToLeft())value.reverse()
         val size=m.scalingFactorY
         val base=page.cropBox.upperRightY-m.translateY
         val x=m.translateX-page.cropBox.lowerLeftX
         val name=font.name.orEmpty()
         val color=runCatching {graphicsState.nonStrokingColor.toRGB()}.getOrDefault(0)
         val family=when {
-            name.contains("Naskh",true) && "Naskh" in Fonts.families->"Naskh"
+            (searchable || name.contains("Naskh",true)) && "Naskh" in Fonts.families->"Naskh"
             name.contains("Times",true)||name.contains("Serif",true)->"Serif"
             name.contains("Courier",true)||name.contains("Mono",true)->"Mono"
             else->"Sans"
@@ -101,7 +106,7 @@ private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
         val advance=1000f*(dx*before.scaleX+dy*before.shearY)/denominator
         if(!advance.isFinite() || size !in 1f..1000f || endX<=m.translateX)return
         val bounds=Bounds(x,base-size*.82f,endX-m.translateX,size*1.08f)
-        entries+=Entry(Span(id,pageNumber,value.toString(),bounds,base,name,style,canEncode,state.characterSpacing),font,advance)
+        entries+=Entry(Span(id,pageNumber,value.toString(),bounds,base,name,style,canEncode,state.characterSpacing),font,advance,searchable)
     }
 }
 
@@ -125,12 +130,25 @@ object Inline {
         var id=0
         var count=0
         val draw=mutableListOf<Mark>()
+        val remove=mutableListOf<IntRange>()
         for(i in tokens.indices){
             val op=tokens[i] as? Operator ?: continue
             if(op.name !in operators)continue
             val change=page.edits[id++] ?: continue
             val entry=entries.getValue(change.span.id)
             require(entry.span==change.span && i>0 && op.name in setOf("TJ","Tj"))
+            if(entry.outlined){
+                // The visible curves and the Unicode operator form one editable object.
+                val open=(i-1 downTo 1).first { (tokens[it] as? Operator)?.name=="BMC" }
+                val close=(i+1..tokens.lastIndex).first { (tokens[it] as? Operator)?.name=="EMC" }
+                require(tokens[open-1]==arabicTag && (open+1 until close).count {
+                    (tokens[it] as? Operator)?.name in operators
+                }==1)
+                remove+=(open-1)..close
+                if(change.value.isNotEmpty())draw+=change.mark()
+                count++
+                continue
+            }
             val replacement=COSArray()
             val bytes=if(change.compatible())runCatching {entry.font.encode(change.value)}.getOrNull() else null
             var width=0f
@@ -144,6 +162,7 @@ object Inline {
             count++
         }
         require(count==page.edits.size)
+        for(range in remove.asReversed())tokens.subList(range.first,range.last+1).clear()
         val stream=PDStream(doc)
         stream.createOutputStream(COSName.FLATE_DECODE).use { ContentStreamWriter(it).writeTokens(tokens) }
         source.setContents(stream)

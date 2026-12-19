@@ -156,4 +156,28 @@ class PdfWorkspaceTest {
         assertFalse(r.at(7).bold)
         assertTrue(r.at(0).bold)
     }
+
+    @Test fun arabicTextHasAUnicodeLayer(){
+        val c=headline().retype("مرحبا بالعالم",0,8)
+        assertTrue(c.value.hasArabic())
+        assertTrue(c.style.rtl)
+        assertEquals("ملاعلاب ابحرم",c.value.visualText(true))
+        assertEquals(c.value,c.value.visualText(true).visualText(true))
+        assertEquals("ID-852","ID-852".visualText(false))
+        val book=Book(listOf(Page(0,page).withEdit(c)))
+        assertTrue(book.warnings {true}.isEmpty())
+        assertTrue(book.warnings {false}.none {it.contains("not searchable")})
+    }
+
+    @Test fun mixedArabicSelectionKeepsLogicalText(){
+        val changed=headline().retype("تجربة عربية",0,8)
+        val styled=changed.formatRange(0,5,changed.style.copy(bold=true))
+        val visual=styled.mark().visualParts()
+        assertEquals("تجربة عربية",styled.value)
+        assertEquals("ةيبرع ةبرجت",visual.joinToString("") {
+            styled.value.substring(it.start,it.end).visualText(it.style.rtl)
+        })
+        assertTrue(visual.last().style.bold)
+        assertFalse(visual.first().style.bold)
+    }
 }

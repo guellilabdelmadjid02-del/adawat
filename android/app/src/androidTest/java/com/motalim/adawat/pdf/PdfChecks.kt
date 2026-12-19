@@ -4,6 +4,9 @@ import android.app.*
 import android.content.Intent
 import android.graphics.*
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.graphics.pdf.PdfRenderer
+import android.graphics.pdf.models.selection.SelectionBoundary
 import android.view.KeyEvent
 import androidx.lifecycle.ViewModelProvider
 import androidx.compose.ui.text.input.TextFieldValue
@@ -49,7 +52,11 @@ class PdfChecks:Instrumentation(){
             val spans=PdfEngine.open(src).use { Inline.detect(it,0).spans }
             check(spans.size==3 && spans[0].baseline==56f)
             log.appendLine("PASS detection")
-            if(mode!="")audit(src,spans)
+            if(mode=="reopen"){
+                val saved=file("arabic-vector.pdf")
+                val reopened=PdfEngine.open(saved).use {Inline.detect(it,0).spans}
+                audit(saved,reopened)
+            }else if(mode!="")audit(src,spans)
             else verify(src,spans)
             result=Activity.RESULT_OK
         } catch(t:Throwable){
@@ -61,6 +68,53 @@ class PdfChecks:Instrumentation(){
 
     private fun featured(c:Change)=c.formatRange(0,6,c.style.copy(family="Serif",bold=true,
         ink=0xffbc163e.toInt(),underline=true,size=31f,fill=0xffffedb0.toInt()))
+
+    @android.annotation.TargetApi(35)
+    private fun searchable(file:File,query:String){
+        val image=PdfEngine.render(file,0,1440)
+        val canvas=Canvas(image)
+        val highlight=Paint().apply {color=0x66ffcf36}
+        ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY).use {fd->
+            PdfRenderer(fd).use {reader->
+                reader.openPage(0).use {page->
+                    for(term in listOf(query)+query.split(" ").distinct()){
+                        val hits=page.searchText(term)
+                        log.appendLine("Android search $term hits="+hits.size)
+                        val hit=hits.single()
+                        check(hit.bounds.isNotEmpty() && hit.bounds.all {it.width()>0 && it.height()>0})
+                        val start=hit.textStartIndex
+                        val selection=requireNotNull(page.selectContent(SelectionBoundary(start),
+                            SelectionBoundary(start+term.length)))
+                        val copied=selection.selectedTextContents.joinToString("") {it.text}
+                        log.appendLine("Android selection [$copied]")
+                        check(copied.trim()==term)
+                        if(term==query){
+                            canvas.save()
+                            canvas.scale(image.width.toFloat()/page.width,image.height.toFloat()/page.height)
+                            for(box in hit.bounds)canvas.drawRect(box,highlight)
+                            canvas.restore()
+                        }
+                    }
+                }
+            }
+        }
+        file(file.nameWithoutExtension+"-search.png").outputStream().use {image.compress(Bitmap.CompressFormat.PNG,100,it)}
+        image.recycle()
+    }
+
+    private fun verifyRemoval(pdf:File,span:Span){
+        val book=PdfEngine.read(pdf)
+        val dest=file("arabic-removed.pdf")
+        PdfEngine.save(pdf,book.update(book.page.redact(span,false)),dest)
+        PdfEngine.open(dest).use {
+            val text=PDFTextStripper().getText(it)
+            check("مرحبا" !in text && "بالعالم" !in text && "Review" in text)
+        }
+        val image=PdfEngine.render(dest,0,1440)
+        check((60..200).all {y->(250..690).all {x->image.getPixel(x,y)==Color.WHITE}})
+        image.recycle()
+        log.appendLine("PASS Arabic text and outline removal")
+    }
 
     private fun verifyRich(src:File,spans:List<Span>,book:Book){
         val base=book.page
@@ -81,6 +135,7 @@ class PdfChecks:Instrumentation(){
                 check(curves>10 && ops.none {it.name=="Do" || it.name=="BI"})
                 check(!pg.resources.xObjectNames.iterator().hasNext())
                 val text=PDFTextStripper().getText(doc)
+                check((if(name=="mixed")"تجربة عربية" else arabic.value) in text)
                 if(name=="mixed"){
                     check("Adawat" in text && "Editorial" in text && "Review" !in text)
                     val detected=Inline.detect(doc,0).spans
@@ -89,6 +144,16 @@ class PdfChecks:Instrumentation(){
                     check(first.style.size==31f && second.style.size==26f && first.style.ink!=second.style.ink)
                 }else check("Editorial" !in text)
                 log.appendLine("PASS $name curves=$curves images=0")
+            }
+            val query=if(name=="mixed")"تجربة عربية" else arabic.value
+            if(android.os.Build.VERSION.SDK_INT>=35)searchable(pdf,query)
+            if(name!="mixed"){
+                val span=PdfEngine.open(pdf).use {doc->
+                    val detected=Inline.detect(doc,0)
+                    log.appendLine("Reopened "+detected.spans.map {it.text})
+                    detected.spans.single {it.text==query}
+                }
+                verifyRemoval(pdf,span)
             }
             val rendered=PdfEngine.render(pdf,0,1440)
             file("$name.png").outputStream().use {rendered.compress(Bitmap.CompressFormat.PNG,100,it)}
@@ -100,6 +165,21 @@ class PdfChecks:Instrumentation(){
         val book=PdfEngine.read(src)
         val page=book.page
         verifyRich(src,spans,book)
+        val multilingual=file("bidi.pdf")
+        val labels=listOf("العربية 2048","السّلام عليكم","مرحبا (بكم)","تقرير ID-852")
+        val rows=labels.mapIndexed {index,text->
+            Mark(Tool.Text,Bounds(20f,150f+index*55,310f,36f),text,Style("Naskh",20f,rtl=true,align=Align.Right))
+        }
+        PdfEngine.save(src,Book(listOf(book.pages[1].copy(marks=rows))),multilingual)
+        val samplePage=PdfEngine.render(multilingual,0,1440)
+        file("bidi.png").outputStream().use {samplePage.compress(Bitmap.CompressFormat.PNG,100,it)}
+        samplePage.recycle()
+        PdfEngine.open(multilingual).use {
+            val text=PDFTextStripper().getText(it)
+            log.appendLine("BiDi extraction "+text.trim())
+            check(listOf("العربية","2048","السّلام","عليكم","مرحبا","بكم","تقرير","ID-852").all {q->q in text})
+        }
+        if(android.os.Build.VERSION.SDK_INT>=35)searchable(multilingual,"السّلام عليكم")
         val png=file("sample.png")
         val sample=Bitmap.createBitmap(60,20,Bitmap.Config.ARGB_8888)
         sample.eraseColor(Color.BLUE)
@@ -259,6 +339,18 @@ class PdfChecks:Instrumentation(){
         pause()
         shot("home")
         if(mode=="scale")return
+        if(mode=="reopen"){
+            val query="مرحبا بالعالم"
+            val item=spans.single {it.text==query}
+            val matches=s.book!!.matches(spans,query,"نص جديد")
+            check(matches.size==1 && item.style.rtl)
+            shot("reopened"){s.begin(Change(item))}
+            shot("selected-arabic")
+            val range=s.field.selection
+            check(s.field.text.substring(range.min,range.max)==query)
+            log.appendLine("PASS reopened selection")
+            return
+        }
         if(mode=="rich"){
             shot("selection"){s.begin(Change(spans[0]),androidx.compose.ui.text.TextRange(0,6))}
             shot("formatted"){

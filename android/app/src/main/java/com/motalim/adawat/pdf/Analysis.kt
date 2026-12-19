@@ -63,7 +63,8 @@ fun Book.warnings(available:(Style)->Boolean):Set<String> = buildSet {
         val text=p.marks+p.edits.values.filterNot {it.compatible()}.map {it.mark()}
         for(m in text.filter {it.value.isNotEmpty()}){
             for(face in m.parts.map {it.style}.ifEmpty {listOf(m.style)})if(!available(face))add(face.family+" face missing · using system fallback")
-            if(m.style.rtl || m.value.any {it.code>255})add("Arabic and fallback outlines are not searchable. Color-only glyphs may use images.")
+            if(m.value.hasArabic() && !available(m.style))add("Arabic uses an embedded Unicode layer with system glyph outlines.")
+            if(m.value.any {it.code>255 && !it.isArabic()})add("Other fallback outlines may not be searchable.")
         }
         if(p.redacted)add("Flatten removes searchable text from redacted pages. Document metadata is not sanitized.")
     }
