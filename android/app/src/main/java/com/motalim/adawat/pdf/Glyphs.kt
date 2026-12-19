@@ -50,7 +50,7 @@ internal fun Mark.visualParts():List<Part>{
 }
 
 // Layout at a multiple of PDF points so small font sizes retain fractional precision.
-internal fun Change.hitLayout():android.text.StaticLayout {
+internal fun Change.hitLayout(wrapWidth:Float?=null):android.text.StaticLayout {
     val text=android.text.SpannableString(value)
     val paint=android.text.TextPaint(Fonts.paint(style))
     paint.textSize=style.size*4
@@ -65,8 +65,8 @@ internal fun Change.hitLayout():android.text.StaticLayout {
         }
         text.setSpan(face,part.start,part.end,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
-    val width=kotlin.math.ceil(android.text.Layout.getDesiredWidth(text,paint)).toInt().coerceIn(1,1000000)+4
+    val width=wrapWidth?.let {(it*4).toInt().coerceIn(1,1000000)} ?: kotlin.math.ceil(android.text.Layout.getDesiredWidth(text,paint)).toInt().coerceIn(1,1000000)+4
     return android.text.StaticLayout.Builder.obtain(text,0,text.length,paint,width)
         .setTextDirection(if(style.rtl)android.text.TextDirectionHeuristics.RTL else android.text.TextDirectionHeuristics.LTR)
-        .setMaxLines(1).setIncludePad(false).build()
+        .setMaxLines(if(wrapWidth==null)1 else Int.MAX_VALUE).setIncludePad(false).build()
 }

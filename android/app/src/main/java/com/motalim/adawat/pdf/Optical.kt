@@ -1,0 +1,81 @@
+package com.motalim.adawat.pdf
+
+import android.graphics.Bitmap
+import android.graphics.RectF
+import android.graphics.Path
+import kotlin.math.*
+
+internal data class Ink(val rgb:Int,val height:Int,val coverage:Float)
+
+// Estimate paper from the most frequent local color, then measure foreground
+// pixels away from it. Never copy or repaint the paper.
+internal fun Bitmap.ink():Ink? {
+    val pixels=IntArray(width*height)
+    getPixels(pixels,0,width,0,0,width,height)
+    val colors=IntArray(32768)
+    fun bucket(c:Int)=((c shr 9) and 31744) or ((c shr 6) and 992) or ((c shr 3) and 31)
+    var paper=0
+    for(c in pixels)if(++colors[bucket(c)]>colors[bucket(paper)])paper=c
+    fun distance(c:Int)=maxOf(abs((c and 255)-(paper and 255)),
+        abs(((c shr 8) and 255)-((paper shr 8) and 255)),
+        abs(((c shr 16) and 255)-((paper shr 16) and 255)))
+    val threshold=max(12,pixels.maxOf(::distance)/3)
+    var top=height
+    var bottom=-1
+    var ink=paper
+    var count=0
+    for((i,c) in pixels.withIndex())if(distance(c)>threshold){
+        top=min(top,i/width)
+        bottom=max(bottom,i/width)
+        if(ink==paper || colors[bucket(c)]>colors[bucket(ink)])ink=c
+        count++
+    }
+    return if(bottom<top)null else Ink(ink,bottom-top+1,count.toFloat()/((bottom-top+1)*width))
+}
+
+internal fun Change.matchedMarks(sample:(Span)->Bitmap?):List<Mark>{
+    val state=span.original
+    var matched=style
+    if(state!=null && parts.isEmpty() && style==span.style){
+        val p=Fonts.paint(style)
+        val ratio=64f/style.size
+        p.textSize=64f
+        // Compare shaped contours, not the nominal line box. For a same-length
+        // Arabic substitution match the new joining forms to the available ink
+        // footprint. Longer words keep natural advances and can be reflowed.
+        val fit=value.length==span.text.length && value.hasArabic() && span.text.hasArabic()
+        val reference=if(fit)value else span.text
+        val path=Path()
+        p.getTextPath(reference,0,reference.length,0f,0f,path)
+        val bounds=RectF()
+        @Suppress("DEPRECATION")
+        path.computeBounds(bounds,true)
+        val src=sample(span)
+        val height=src?.height ?: 1
+        val measured=try {src?.ink()} finally {src?.recycle()}
+        val target=measured?.let {it.height*span.bounds.h/height}
+        val optical=if(target!=null && bounds.height()>0)(target*ratio/bounds.height()).coerceIn(.82f,1.18f) else 1f
+        val advance=p.measureText(reference)/ratio
+        val stretch=if(advance>0)(span.bounds.w/(advance*optical)).coerceIn(.72f,1.32f) else 1f
+        matched=style.copy(size=style.size*optical,stretch=style.stretch*stretch,
+            ink=if(state.sample && measured!=null)measured.rgb else style.ink,
+            bold=style.bold || state.rendering==2 && state.strokeWidth>style.size*.018f)
+    }
+    val mark=mark().copy(style=matched)
+    if(wrap==null && '\n' !in value)return listOf(mark)
+    val width=wrap ?: span.bounds.w
+    val lines=copy(style=matched).hitLayout(width)
+    val leading=state?.let {abs(it.leading*it.scaleY/it.fontSize)}?.takeIf {it>=matched.size*.8f} ?: matched.size*1.22f
+    return (0 until lines.lineCount).mapNotNull {i->
+        val start=lines.getLineStart(i)
+        val end=lines.getLineVisibleEnd(i)
+        if(end<=start)return@mapNotNull null
+        val ranges=parts.mapNotNull {
+            val a=max(start,it.start)
+            val b=min(end,it.end)
+            if(a<b)Part(a-start,b-start,it.style) else null
+        }
+        mark.copy(value=value.substring(start,end),parts=ranges,baseline=span.baseline+leading*i,
+            box=span.bounds.copy(w=width,x=style.left(span.bounds,width),y=span.bounds.y+leading*i))
+    }
+}

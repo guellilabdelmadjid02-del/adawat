@@ -16,9 +16,9 @@ import java.text.Bidi
 import kotlin.math.*
 
 data class Span(val id:Int,val page:Int,val text:String,val bounds:Bounds,val baseline:Float,
-                val fontName:String,val style:Style,val direct:Boolean,val spacing:Float=0f,val rotation:Int=0)
+                val fontName:String,val style:Style,val direct:Boolean,val spacing:Float=0f,val rotation:Int=0,val original:Original?=null)
 data class Detection(val spans:List<Span>,val notices:Set<String>)
-data class Change(val span:Span,val value:String=span.text,val style:Style=span.style,val parts:List<Part> = emptyList()){
+data class Change(val span:Span,val value:String=span.text,val style:Style=span.style,val parts:List<Part> = emptyList(),val wrap:Float?=null){
     fun mark()=Mark(Tool.Text,span.bounds,value,style,baseline=span.baseline,parts=parts,rotation=span.rotation)
 }
 
@@ -28,7 +28,7 @@ fun Style.direction(text:String):Style {
     return if(rtl==right || text.isBlank()) this else copy(rtl=right,align=if(right)Align.Right else Align.Left)
 }
 
-private data class Entry(val span:Span,val font:PDFont,val advance:Float,val outlined:Boolean=false)
+private data class Entry(val span:Span,val font:PDFont,val advance:Float,val outlined:Boolean=false,val encoding:Encoding)
 private val operators=setOf("Tj","TJ","'","\"")
 
 // Each invocation has its own operator sequence, even for reused form resources.
@@ -81,6 +81,8 @@ private class UnicodeFallback {
 private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
     val entries=mutableListOf<Entry>()
     val notices=linkedSetOf<String>()
+    private val codes=mutableMapOf<COSDictionary,Encoding>()
+    private val glyphs=mutableListOf<String>()
     private val decoder=UnicodeFallback()
     val root=Invocation()
     private var stream=root
@@ -109,6 +111,13 @@ private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
     init {
         startPage=pageNumber+1
         endPage=pageNumber+1
+        addOperator(SetStrokingDeviceRGBColor())
+        addOperator(SetStrokingDeviceGrayColor())
+        addOperator(SetStrokingDeviceCMYKColor())
+        addOperator(SetStrokingColorSpace())
+        addOperator(SetStrokingColor())
+        addOperator(SetStrokingColorN())
+        addOperator(com.tom_roush.pdfbox.contentstream.operator.state.SetLineWidth())
         addOperator(SetNonStrokingDeviceRGBColor())
         addOperator(SetNonStrokingDeviceGrayColor())
         addOperator(SetNonStrokingDeviceCMYKColor())
@@ -153,7 +162,9 @@ private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
         minX=min(minX,x)
         lastX=x
         endX=max(endX,x+m.scalingFactorX*displacement.x)
-        value.append(decoder.decode(font,code,unicode))
+        val decoded=decoder.decode(font,code,unicode)
+        glyphs.add(decoded)
+        value.append(decoded)
     }
 
     private fun closeContent(){
@@ -200,11 +211,14 @@ private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
         start=null
         face=null
         value.clear()
+        glyphs.clear()
         inside=true
         try {super.processOperator(op,args)} finally {inside=false}
         val m=start ?: return
         val font=face ?: return
         val before=before ?: return
+        val encoding=codes.getOrPut(font.cosObject){Encoding()}
+        encoding.observe(font,args.lastOrNull(),glyphs)
         val actual=stack.any { !it.actual.isNullOrBlank() }
         if(value.isBlank() && !actual)return
         val origin=point(m.translateX,m.translateY)
@@ -229,16 +243,32 @@ private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
         val base=origin.y
         val x=minX
         val name=font.name.orEmpty()
-        val color=runCatching {graphicsState.nonStrokingColor.toRGB()}.getOrDefault(0)
-        val family=when {
-            (searchable || name.contains("Naskh",true)) && "Naskh" in Fonts.families->"Naskh"
-            name.contains("Times",true)||name.contains("Serif",true)->"Serif"
-            name.contains("Courier",true)||name.contains("Mono",true)->"Mono"
-            else->"Sans"
-        }
-        val style=Style(family,size,name.contains("Bold",true),name.contains("Italic",true)||name.contains("Oblique",true),
-            ink=color or 0xff000000.toInt()).direction(text)
-        val canEncode=!actual && !font.isEmbedded && '+' !in name && state.characterSpacing==0f && state.wordSpacing==0f
+        val g=graphicsState
+        fun rgb(c:com.tom_roush.pdfbox.pdmodel.graphics.color.PDColor)=
+            if(c.isPattern)null else runCatching {c.toRGB()}.getOrNull()
+        val fill=rgb(g.nonStrokingColor)
+        val stroke=rgb(g.strokingColor)
+        val fillInk=argb(fill ?: 0x151821,g.nonStrokeAlphaConstant)
+        val strokeInk=argb(stroke ?: 0x151821,g.alphaConstant)
+        val strokeOnly=state.renderingMode.isStroke && !state.renderingMode.isFill
+        val fd=font.fontDescriptor
+        val weight=fontWeight(name,fd?.fontWeight ?: 0f,fd?.isForceBold==true)
+        val family=if(searchable && "Naskh" in Fonts.families)"Naskh" else familyFor(name,"Naskh" in Fonts.families)
+        val xScale=m.scalingFactorX/size
+        val spacing=state.characterSpacing*m.scalingFactorX/state.fontSize
+        val style=Style(family,size,weight>=600,fd?.isItalic==true || fd?.italicAngle?.let {it!=0f}==true ||
+            name.contains("Italic",true)||name.contains("Oblique",true),
+            ink=if(strokeOnly)strokeInk else fillInk,stretch=xScale.coerceIn(.05f,20f),
+            tracking=spacing,weight=weight).direction(text)
+        val canEncode=!actual && !searchable && !font.isEmbedded && '+' !in name
+        val original=Original(weight,fd?.italicAngle ?: 0f,fd?.flags ?: 0,fd?.ascent ?: 0f,
+            fd?.descent ?: 0f,fd?.capHeight ?: 0f,fd?.xHeight ?: 0f,
+            when {fd?.fontFile2!=null->"FontFile2";fd?.fontFile3!=null->"FontFile3";fd?.fontFile!=null->"FontFile";else->null},
+            state.fontSize,state.horizontalScaling,state.characterSpacing,state.wordSpacing,state.leading,state.rise,
+            state.renderingMode.intValue(),g.lineWidth*g.currentTransformationMatrix.scalingFactorY,
+            strokeInk,fillInk,(if(strokeOnly)stroke else fill)==null,m.scalingFactorX,size,
+            Bidi(text,Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT).isMixed,lastX<origin.x,
+            actual || searchable)
         val dx=textMatrix.translateX-before.translateX
         val dy=textMatrix.translateY-before.translateY
         val denominator=(before.scaleX.pow(2)+before.shearY.pow(2))*state.fontSize*state.horizontalScaling/100
@@ -248,7 +278,7 @@ private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
             return
         }
         val bounds=Bounds(x,base-size*.82f,endX-x,size*1.08f)
-        val entry=Entry(Span(id,pageNumber,text,bounds,base,name,style,canEncode,state.characterSpacing,orientation),font,advance,searchable)
+        val entry=Entry(Span(id,pageNumber,text,bounds,base,name,style,canEncode,spacing,orientation,original),font,advance,searchable,encoding)
         entries+=entry
         raw[id]=entry
     }
@@ -265,7 +295,7 @@ object Inline {
 
     // An empty TJ with the original advance removes the bytes while preserving the
     // text matrix for the next operator. Direct replacement compensates its own width.
-    fun rewrite(doc:PDDocument,page:Page):List<Mark>{
+    fun rewrite(doc:PDDocument,page:Page,sample:(Span)->android.graphics.Bitmap?={null}):List<Mark>{
         if(page.edits.isEmpty())return emptyList()
         val scanner=scan(doc,page.index)
         val entries=scanner.entries.associateBy { it.span.id }
@@ -340,19 +370,13 @@ object Inline {
                         (tokens[it] as? Operator)?.name in operators
                     }==1)
                     remove+=(open-1)..close
-                    if(change.value.isNotEmpty())draw+=change.mark()
+                    if(change.value.isNotEmpty())draw+=change.matchedMarks(sample)
                     count++
                     continue
                 }
-                val replacement=COSArray()
-                val bytes=if(change.compatible())runCatching {entry.font.encode(change.value)}.getOrNull() else null
-                var width=0f
-                if(bytes!=null){
-                    width=entry.font.getStringWidth(change.value)
-                    replacement.add(COSString(bytes))
-                }else if(change.value.isNotEmpty())draw+=change.mark()
-                replacement.add(COSFloat(width-entry.advance))
-                tokens[i-1]=replacement
+                val direct=entry.encoding.replace(entry.font,change,tokens[i-1] as COSBase,entry.advance)
+                if(direct==null && change.value.isNotEmpty())draw+=change.matchedMarks(sample)
+                tokens[i-1]=direct ?: COSArray().apply {add(COSFloat(-entry.advance))}
                 tokens[i]=Operator.getOperator("TJ")
                 count++
             }

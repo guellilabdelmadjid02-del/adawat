@@ -128,6 +128,15 @@ internal fun MobileDock(s:Session,b:Book,style:Style?,mark:Mark?,save:()->Unit){
                         if(style!=null){
                             if(!editing && mark!=null && mark.rotation==b.page.sheet.rotation)
                                 Action("Edit text"){s.begin(s.overlay(s.selected,mark));s.panel=""}
+                            s.edit?.takeIf {it.span.id>=0}?.let { c->
+                                Strip {
+                                    Action("Wrap",c.wrap!=null){s.resize(if(c.wrap==null)c.span.bounds.w else null)}
+                                    if(c.wrap!=null){
+                                        Action("− 12 pt"){s.resize(maxOf(c.style.size,c.wrap-12))}
+                                        Action("+ 12 pt"){s.resize(minOf(b.page.sheet.w,c.wrap+12))}
+                                    }
+                                }
+                            }
                             key(s.selected,s.edit?.span){
                                 Inspector(style,when { !editing->mark!!.tool.title; !s.field.selection.collapsed->"Selection";else->"Inline"},s::format)
                             }
@@ -159,9 +168,9 @@ internal fun MobileDock(s:Session,b:Book,style:Style?,mark:Mark?,save:()->Unit){
                         Action("180°"){turn(180)}
                     }
                     "Zoom"->Strip {
-                        Action("−"){s.zoom=maxOf(.5f,s.zoom-.25f)}
+                        Action("−"){s.zoom=maxOf(1f,s.zoom-.25f)}
                         Action((s.zoom*100).toInt().toString()+"%"){s.zoom=1f}
-                        Action("+"){s.zoom=minOf(4f,s.zoom+.25f)}
+                        Action("+"){s.zoom=minOf(6f,s.zoom+.25f)}
                         Action("Fit"){s.zoom=1f;s.panel=""}
                     }
                 }

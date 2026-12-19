@@ -52,7 +52,7 @@ class PdfChecks:Instrumentation(){
             val spans=PdfEngine.open(src).use { Inline.detect(it,0).spans }
             check(spans.size==3 && spans[0].baseline==56f)
             log.appendLine("PASS detection")
-            if(mode=="forms"){verifyForms()}else if(mode=="wheel"){
+            if(mode=="swap"){swaps()}else if(mode=="pinch"){pinch(src)}else if(mode=="forms"){verifyForms()}else if(mode=="wheel"){
                 verifyWheel(src)
             }else if(mode=="reopen"){
                 val saved=file("arabic-vector.pdf")
@@ -134,6 +134,116 @@ class PdfChecks:Instrumentation(){
             check(reopened.none {it.text=="بحث"} && reopened.any {it.text=="نص"})
             log.appendLine("PASS four nested form edit and reopen")
         }
+    }
+
+    private fun swaps(){
+        val src=file("Style.pdf")
+        val book=PdfEngine.read(src)
+        fun detect(f:File)=PdfEngine.open(f).use {Inline.detect(it,0).spans}
+        val runs=detect(src)
+        log.appendLine(runs.map { it.text+" "+it.fontName+" "+it.style.ink.toUInt().toString(16) }.toString())
+        val changes=mapOf("BUDGET 2025" to "BUDGET 2026",
+            "Review the final amount of 5600." to "Review the final amount of 6500.",
+            "Project ID-852" to "Project ID-258","30" to "90","Approval 4520" to "Approval 5420")
+        val approval=runs.single {it.text=="Approval 4520"}
+        check(approval.original!!.horizontal==92f && approval.original.character==.7f)
+        check(approval.style.ink ushr 24 in 193..195)
+        val edits=changes.map {(before,after)->Change(runs.single {it.text==before},after)}
+        val page=edits.fold(book.page){p,c->p.withEdit(c)}
+        val exact=file("Exact.pdf")
+        val fallbacks=mutableListOf<String>()
+        PdfEngine.save(src,book.update(page),exact){fallbacks.add(it.text)}
+        log.appendLine("Fallbacks "+fallbacks)
+        check(fallbacks.isEmpty())
+        val replaced=detect(exact)
+        for(c in edits){
+            val match=replaced.first {it.text==c.value && kotlin.math.abs(it.bounds.x-c.span.bounds.x)<1}
+            check(match.fontName==c.span.fontName && match.style.ink==c.span.style.ink)
+            check(kotlin.math.abs(match.baseline-c.span.baseline)<=.5f)
+            log.appendLine("PASS "+c.value+" baseline "+match.baseline+" ink "+match.style.ink.toUInt().toString(16))
+        }
+        val missing=runs.single {it.text=="بحث"}
+        val target=file("Arabic.pdf")
+        PdfEngine.save(src,book.update(book.page.withEdit(Change(missing,"بيت"))),target){fallbacks.add(it.text)}
+        val newWord=detect(target).single {it.text=="بيت"}
+        check(fallbacks==listOf("بحث") && kotlin.math.abs(newWord.baseline-missing.baseline)<.5f)
+        log.appendLine("PASS Arabic fallback "+newWord.text+" "+newWord.baseline)
+        val body=runs.single {it.text.startsWith("Review")}
+        val line=Change(body,"The quick brown fox crosses the river and returns to the safety of home.",wrap=180f)
+        val wrapped=file("Wrapped.pdf")
+        PdfEngine.save(src,book.update(book.page.withEdit(line)),wrapped)
+        check(detect(wrapped).any {it.text.startsWith("The quick")})
+        log.appendLine("PASS wrap")
+    }
+
+    private fun pinch(src:File){
+        val activity=startActivitySync(Intent(targetContext,PdfActivity::class.java)
+            .putExtra("staged",src.absolutePath).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as PdfActivity
+        lateinit var s:Session
+        runOnMainSync {s=ViewModelProvider(activity)[Session::class.java]}
+        fun shot(name:String){
+            val bmp=requireNotNull(uiAutomation.takeScreenshot())
+            file(name+".png").outputStream().use {bmp.compress(Bitmap.CompressFormat.PNG,100,it)}
+            bmp.recycle()
+        }
+        fun waitUntil(ok:()->Boolean){
+            repeat(100){if(ok())return;Thread.sleep(130)}
+            check(ok())
+        }
+        waitUntil {s.book!=null}
+        Thread.sleep(2400)
+        shot("Fit")
+        runOnMainSync {s.tool=Tool.Pen}
+        waitForIdleSync()
+        Thread.sleep(450)
+        val frame=requireNotNull(uiAutomation.takeScreenshot())
+        val white=(0 until frame.height).filter {frame.getPixel(35,it)==Color.WHITE && frame.getPixel(frame.width-35,it)==Color.WHITE}
+        val centerY=(white.first()+white.last()+1)/2f
+        frame.recycle()
+        val expectedY=(centerY-480f)*1.5f+30f
+        log.appendLine("Center Y "+centerY+" expected vertical pan "+expectedY)
+        var down=android.os.SystemClock.uptimeMillis()
+        fun event(action:Int,x:Float,y:Float,radius:Float=0f){
+            val count=if(radius>0)2 else 1
+            val props=Array(count){i->android.view.MotionEvent.PointerProperties().apply {id=i;toolType=1}}
+            val coords=Array(count){i->android.view.MotionEvent.PointerCoords().apply {
+                this.x=x+if(i==0)-radius else radius
+                this.y=y;pressure=1f;size=1f
+            }}
+            if(action==0)down=android.os.SystemClock.uptimeMillis()
+            val ev=android.view.MotionEvent.obtain(down,android.os.SystemClock.uptimeMillis(),action,count,props,coords,
+                0,0,1f,1f,0,0,android.view.InputDevice.SOURCE_TOUCHSCREEN,0)
+            check(uiAutomation.injectInputEvent(ev,true))
+            ev.recycle()
+        }
+        event(0,320f,480f)
+        event(5 or 256,400f,480f,80f)
+        for(i in 1..10){event(2,400f+i*2,480f+i*3,80f+i*12);Thread.sleep(22)}
+        event(6 or 256,420f,510f,200f)
+        event(1,220f,510f)
+        Thread.sleep(300)
+        log.appendLine("Zoom "+s.zoom+" offset "+s.offset)
+        check(s.book!!.page.marks.isEmpty())
+        waitUntil {kotlin.math.abs(s.tileZoom-2.5f)<.03f}
+        check(kotlin.math.abs(s.offset.x-50f)<3)
+        check(kotlin.math.abs(s.offset.y-expectedY)<4)
+        val anchored=s.offset
+        shot("Pinch")
+        runOnMainSync {s.tool=null}
+        Thread.sleep(1600)
+        check(s.offset==anchored && s.tileZoom>2.45f)
+        shot("Tile")
+        fun twice(){
+            repeat(2){event(0,420f,780f);event(1,420f,780f);Thread.sleep(45)}
+        }
+        twice()
+        waitUntil {s.zoom==1f}
+        Thread.sleep(500)
+        check(s.book!!.page.marks.isEmpty() && s.edit==null)
+        shot("Reset")
+        twice()
+        waitUntil {kotlin.math.abs(s.zoom-2.2f)<.01f}
+        log.appendLine("PASS pinch, anchored pan, crisp tile, no pen dot, double tap reset and zoom")
     }
 
     private fun featured(c:Change)=c.formatRange(0,6,c.style.copy(family="Serif",bold=true,

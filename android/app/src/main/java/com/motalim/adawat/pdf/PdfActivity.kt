@@ -1,6 +1,8 @@
 package com.motalim.adawat.pdf
 
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalDensity
@@ -59,6 +61,10 @@ class Session:ViewModel(){
         if(after!=c)typing.record(c to field,after to next)
         field=next
         edit=after
+    }
+    fun resize(width:Float?){
+        val c=edit ?: return
+        edit=typing.record(c to field,c.copy(wrap=width) to field).first
     }
     fun format(style:Style){
         val c=edit
@@ -144,6 +150,8 @@ class Session:ViewModel(){
     var book by mutableStateOf<Book?>(null)
     var tool by mutableStateOf<Tool?>(null)
     var zoom by mutableFloatStateOf(1f)
+    internal var tileZoom by mutableFloatStateOf(0f)
+    internal var offset=Pt(0f,0f)
     var pending by mutableStateOf<Mark?>(null)
     var opening by mutableStateOf(false)
     var message by mutableStateOf("Opening PDF…")
@@ -276,6 +284,28 @@ class PdfActivity:ComponentActivity(){
             catch(_:Exception){s.message="Page could not be rendered"}
         }
 
+        // After typing settles, render the actual PDF change beneath a transparent
+        // selection/caret layer. Keep the mask for immediate input between renders.
+        val change=s.edit?.takeIf {it.span.id>=0 && it.value.isNotBlank()}
+        var proof by remember(change,mask){mutableStateOf<Bitmap?>(null)}
+        var matched by remember(change){mutableStateOf(false)}
+        val proofPage=change?.let {
+            if(it==Change(it.span))page.copy(sheet=sheet,edits=page.edits-it.span.id)
+            else page.withEdit(it).copy(sheet=sheet)
+        }
+        LaunchedEffect(change,mask){
+            if(proofPage==null)return@LaunchedEffect
+            delay(180)
+            var fallback=false
+            try {
+                proof=withContext(Dispatchers.IO){
+                    PdfEngine.preview(s.source,proofPage,2200){ if(it==change.span)fallback=true }
+                }
+                matched=fallback && change.style==change.span.style &&
+                    !change.span.fontName.contains(change.style.family,true)
+            }catch(e:CancellationException){ throw e }
+            catch(_:Exception){s.message="Page could not be rendered"}
+        }
         val trace=remember { mutableStateListOf<Pt>() }
         // Canvas coordinates are physical pixels, independent of the chrome language.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr){
@@ -284,8 +314,22 @@ class PdfActivity:ComponentActivity(){
                 val width=constraints.maxWidth
                 val height=constraints.maxHeight
                 val gutter=with(LocalDensity.current){8.dp.toPx()}
-                var pan by remember(b.current,s.zoom,width,height,sheet,editing?.span){ mutableStateOf(Offset.Zero) }
+                var pan by remember(b.current,width,sheet,editing?.span){ mutableStateOf(Offset.Zero) }
                 val view=sheet.viewport(width,height,gutter,s.zoom,editing?.span)
+                val scope=key(page,s.tool,s.edit?.span){rememberCoroutineScope()}
+                var hud by remember {mutableStateOf(false)}
+                LaunchedEffect(s.zoom,height){
+                    pan=Offset(pan.x.coerceIn(-view.dx,view.dx),pan.y.coerceIn(-view.dy,view.dy))
+                    hud=s.zoom>1f
+                    delay(1450)
+                    hud=false
+                }
+                fun current()=sheet.viewport(width,height,gutter,s.zoom,editing?.span)
+                fun zoomTo(target:Float,from:Offset,to:Offset,old:Viewport=current(),origin:Offset=pan){
+                    s.zoom=target.coerceIn(1f,6f)
+                    val anchor=old.anchor(current(),Pt(origin.x,origin.y),Pt(from.x,from.y),Pt(to.x,to.y))
+                    pan=Offset(anchor.x,anchor.y)
+                }
                 val scale=view.scale
                 val left=view.left+pan.x
                 val top=view.top+pan.y
@@ -299,18 +343,23 @@ class PdfActivity:ComponentActivity(){
                     }
                 }
                 fun Span.inRun(pt:Pt)=sheet.copy(rotation=rotation).display(sheet.pdf(pt))
-                fun hit(pt:Pt)=detection.spans.lastOrNull { span->
-                    val c=page.edits[span.id]
-                    c?.value!="" && (c?.liveBox() ?: span.bounds).has(span.inRun(pt),3/scale)
+                val boxes=remember(detection,page,sheet){
+                    detection.spans.mapNotNull {run->
+                        val c=page.edits[run.id]
+                        if(c?.value=="")null else run to Mark(Tool.Text,c?.liveBox() ?: run.bounds,rotation=run.rotation).onSheet(sheet)
+                    }
                 }
+                val radius=with(LocalDensity.current){9.dp.toPx()}
+                fun hit(pt:Pt)=boxes.nearest(pt,(if(s.removal)2f else radius)/current().scale)
                 fun select(span:Span,pt:Pt):Pair<Bounds,TextRange>{
                     val c=page.edits[span.id] ?: Change(span)
                     val box=if(page.edits.containsKey(span.id))c.liveBox() else span.bounds
                     val fraction=((span.inRun(pt).x-box.x)/box.w).coerceIn(0f,1f)
-                    val layout=c.hitLayout()
-                    val total=layout.getLineWidth(0).coerceAtLeast(.001f)
-                    val origin=layout.getLineLeft(0)
-                    val offset=layout.getOffsetForHorizontal(0,origin+fraction*total)
+                    val layout=c.hitLayout(c.wrap)
+                    val line=if(c.wrap==null)0 else (((span.inRun(pt).y-box.y)/box.h)*layout.lineCount).toInt().coerceIn(0,layout.lineCount-1)
+                    val total=if(c.wrap!=null)layout.width.toFloat() else layout.getLineWidth(0).coerceAtLeast(.001f)
+                    val origin=if(c.wrap!=null)0f else layout.getLineLeft(line)
+                    val offset=layout.getOffsetForHorizontal(line,origin+fraction*total)
                     val mode=if(s.removal)Mode.Line else s.mode
                     val range=mode.range(c.value,offset.coerceAtMost(c.value.lastIndex))
                     val selection=android.graphics.Path()
@@ -323,7 +372,21 @@ class PdfActivity:ComponentActivity(){
                     val x=box.x+start
                     return Mark(Tool.Text,box.copy(x=x,w=max(1f,end-start)),rotation=span.rotation).onSheet(sheet) to TextRange(range.first,range.last+1)
                 }
-                val bmp=bitmap
+                val bmp=proof ?: bitmap
+                val region=view.visible(sheet,width,height,Pt(pan.x,pan.y))
+                val rendered=if(proof!=null)proofPage!! else mask
+                var tile by remember(region,rendered,scale){mutableStateOf<Bitmap?>(null)}
+                LaunchedEffect(region,rendered,scale,s.zoom){
+                    s.tileZoom=0f
+                    s.offset=Pt(pan.x,pan.y)
+                    if(s.zoom<=1f || region.w<1 || region.h<1)return@LaunchedEffect
+                    delay(190)
+                    try {
+                        tile=withContext(Dispatchers.IO){PdfEngine.preview(s.source,rendered,0,region,scale*1.25f)}
+                        s.tileZoom=s.zoom
+                    }catch(e:CancellationException){throw e}
+                    catch(_:Exception){ /* Base bitmap remains available. */ }
+                }
                 if(bmp==null) CircularProgressIndicator(Modifier.align(Alignment.Center))
                 else Canvas(Modifier.fillMaxSize()
                     .pointerHoverIcon(if(hover!=null)PointerIcon.Text else PointerIcon.Default)
@@ -335,35 +398,84 @@ class PdfActivity:ComponentActivity(){
                                     point(event.changes.first().position).let { pt->hit(pt)?.let {select(it,pt).first} } else null
                             }
                         }
-                    }.pointerInput(page,s.tool,view,detection,s.edit?.span,b.enhanced){
-                    val initial=Offset(left,top)-pan
-                    fun local(o:Offset)=Pt((o.x-initial.x-pan.x)/scale,(o.y-initial.y-pan.y)/scale)
+                    }.pointerInput(page,s.tool,width,height,detection,s.edit?.span,b.enhanced){
+                    var pending:Job?=null
+                    var lastTap=Offset.Unspecified
+                    var lastTime=0L
+                    var motion:Job?=null
+                    fun local(o:Offset):Pt{
+                        val v=current()
+                        return Pt((o.x-v.left-pan.x)/v.scale,(o.y-v.top-pan.y)/v.scale)
+                    }
                     awaitEachGesture {
                         val first=awaitFirstDown()
+                        motion?.cancel()
                         trace.clear()
                         val start=local(first.position)
-                        if(!Bounds(0f,0f,sheet.w,sheet.h).has(start))return@awaitEachGesture
-                        trace.add(start)
+                        val onPage=Bounds(0f,0f,sheet.w,sheet.h).has(start)
+                        if(onPage)trace.add(start)
+                        var multi=false
+                        var pivot=Offset.Unspecified
+                        var startView=current()
+                        var startPan=pan
+                        var moved=false
                         var end=first
-                        while(end.pressed){
-                            end=awaitPointerEvent().changes.first()
-                            val delta=end.position-end.previousPosition
-                            if(s.tool==null){if(s.edit==null)pan=Offset(
-                                    (pan.x+delta.x).coerceIn(-view.dx,view.dx),
-                                    (pan.y+delta.y).coerceIn(-view.dy,view.dy)
-                                )}
-                            else if(delta.getDistance()>0)trace.add(local(end.position))
-                            end.consume()
-                        }
+                        do {
+                            val event=awaitPointerEvent()
+                            end=event.changes.first()
+                            if(event.changes.size>1){
+                                multi=true
+                                trace.clear()
+                                pending?.cancel()
+                                val from=event.calculateCentroid(useCurrent=false)
+                                val to=event.calculateCentroid()
+                                if(event.changes.count {it.previousPressed && it.pressed}>=2 &&
+                                    from.isSpecified && to.isSpecified){
+                                    // Keep the PDF point from gesture start, even across frames
+                                    // where the fitted page was too small to pan on one axis.
+                                    if(!pivot.isSpecified){
+                                        pivot=from
+                                        startView=current()
+                                        startPan=pan
+                                    }
+                                    zoomTo(s.zoom*event.calculateZoom(),pivot,to,startView,startPan)
+                                }else pivot=Offset.Unspecified
+                            }else if(!multi){
+                                val delta=end.position-end.previousPosition
+                                if((first.position-end.position).getDistance()>viewConfiguration.touchSlop)moved=true
+                                if(s.tool==null && s.edit==null && s.zoom>1f && moved)
+                                    zoomTo(s.zoom,end.previousPosition,end.position)
+                                else if(onPage && s.tool!=null && delta.getDistance()>0)trace.add(local(end.position))
+                            }
+                            event.changes.forEach {it.consume()}
+                        }while(event.changes.any {it.pressed})
+                        if(multi || !onPage){trace.clear();return@awaitEachGesture}
                         if(s.tool!=null)place()
-                        else if((first.position-end.position).getDistance()<viewConfiguration.touchSlop){
+                        else if(!moved){
                             if(s.edit!=null){s.commit();s.panel=""}
-                            else {
-                                s.selected=page.marks.indexOfLast { it.hit(sheet.copy(rotation=it.rotation).display(sheet.pdf(start)),5/scale) }
-                                if(s.selected<0 || s.removal)hit(start)?.let {
-                                    if(s.removal)s.target=it else {
-                                        val c=page.edits[it.id] ?: Change(it)
-                                        s.begin(c,select(it,start).second)
+                            else if(pending?.isActive==true && first.uptimeMillis-lastTime<=viewConfiguration.doubleTapTimeoutMillis &&
+                                (first.position-lastTap).getDistance()<viewConfiguration.touchSlop*4){
+                                pending?.cancel()
+                                val target=if(s.zoom>1f)1f else 2.2f
+                                motion=scope.launch {
+                                    val old=current()
+                                    val origin=pan
+                                    animate(s.zoom,target,animationSpec=tween(210)){v,_->zoomTo(v,first.position,first.position,old,origin)}
+                                }
+                            }else {
+                                pending?.cancel()
+                                lastTap=first.position
+                                lastTime=end.uptimeMillis
+                                val timeout=viewConfiguration.doubleTapTimeoutMillis
+                                pending=scope.launch {
+                                    delay(timeout)
+                                    if(s.book?.page!=page || s.tool!=null || s.edit!=null)return@launch
+                                    s.selected=page.marks.indexOfLast { it.hit(sheet.copy(rotation=it.rotation).display(sheet.pdf(start)),5/current().scale) }
+                                    if(s.selected<0 || s.removal)hit(start)?.let {
+                                        if(s.removal)s.target=it else {
+                                            val c=page.edits[it.id] ?: Change(it)
+                                            s.begin(c,select(it,start).second)
+                                        }
                                     }
                                 }
                             }
@@ -373,10 +485,23 @@ class PdfActivity:ComponentActivity(){
                 }){
                     drawImage(bmp.asImageBitmap(),dstOffset=IntOffset(left.roundToInt(),top.roundToInt()),
                         dstSize=IntSize((sheet.w*scale).roundToInt(),(sheet.h*scale).roundToInt()))
+                    tile?.let {
+                        drawImage(it.asImageBitmap(),dstOffset=IntOffset((left+region.x*scale).roundToInt(),(top+region.y*scale).roundToInt()),
+                            dstSize=IntSize((region.w*scale).roundToInt(),(region.h*scale).roundToInt()))
+                    }
                     fun at(p:Pt)=Offset(left+p.x*scale,top+p.y*scale)
                     if(b.enhanced && trace.isNotEmpty()){
                         drawLine(Red,at(Pt(sheet.w/2,0f)),at(Pt(sheet.w/2,sheet.h)),1f)
                         drawLine(Red,at(Pt(0f,sheet.h/2)),at(Pt(sheet.w,sheet.h/2)),1f)
+                    }
+                    if(showBoxes(s.tool,s.find)){
+                        val stroke=androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx(),
+                            pathEffect=PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(),3.dp.toPx())))
+                        for((run,rect) in boxes){
+                            if(s.edit?.span?.id==run.id)continue
+                            drawRoundRect(Color(0x6683495d),at(Pt(rect.x,rect.y)),Size(rect.w*scale,rect.h*scale),
+                                CornerRadius(2.dp.toPx()),style=stroke)
+                        }
                     }
                     val box=s.edit?.liveBox() ?: mark?.onSheet(sheet) ?: hover
                     box?.let {
@@ -387,7 +512,13 @@ class PdfActivity:ComponentActivity(){
                     }
                     if(s.tool!=null)trace.zipWithNext().forEach { (a,c)->drawLine(Red,at(a),at(c),2*scale) }
                 }
-                if(bmp!=null)s.edit?.let { Input(s,it,left,top,scale) }
+                if(bmp!=null)s.edit?.let { Input(s,it,left,top,scale,proof!=null) }
+                androidx.compose.animation.AnimatedVisibility(hud,Modifier.align(Alignment.TopCenter).padding(8.dp)){
+                    Text((s.zoom*100).roundToInt().toString()+"%",Modifier.clip(RoundedCornerShape(50))
+                        .background(SurfaceInk).clickable {s.zoom=1f}.padding(14.dp,8.dp))
+                }
+                if(matched)Text(tr("Matched font")+" · "+change!!.style.family,
+                    Modifier.align(Alignment.BottomCenter).background(SurfaceInk,RoundedCornerShape(12.dp)).padding(8.dp),fontSize=12.sp)
             }
         }
         if(s.panel.isEmpty() && s.edit==null){
@@ -442,13 +573,19 @@ fun Action(text:String,on:Boolean=false,click:()->Unit){
 fun Change.liveBox():Bounds {
     val runs=ranges().map {it to Fonts.paint(it.style)}
     val measured=runs.sumOf {(r,p)->p.measureText(value,r.start,r.end).toDouble()}.toFloat()
-    val width=max(style.size*.6f,measured+span.spacing*max(0,value.length-1))
+    val width=max(style.size*.6f,measured)
     val ascent=runs.minOf {it.second.ascent()}
+    if(wrap!=null){
+        val lines=hitLayout(wrap).lineCount
+        val leading=span.original?.let {abs(it.leading*it.scaleY/it.fontSize)}?.takeIf {it>=style.size*.8f} ?: style.size*1.22f
+        return Bounds(style.left(span.bounds,wrap),span.baseline+ascent,wrap,
+            runs.maxOf {it.second.descent()}-ascent+leading*(lines-1))
+    }
     return Bounds(style.left(span.bounds,width),span.baseline+ascent,width,runs.maxOf {it.second.descent()}-ascent)
 }
 
 @Composable
-private fun Input(s:Session,c:Change,left:Float,top:Float,scale:Float){
+private fun Input(s:Session,c:Change,left:Float,top:Float,scale:Float,proof:Boolean){
     val focus=remember {FocusRequester()}
     val box=c.liveBox()
     val style=c.style
@@ -464,11 +601,11 @@ private fun Input(s:Session,c:Change,left:Float,top:Float,scale:Float){
                     Key.Escape->{s.edit=null;true}
                     else->false
                 }
-            }.background(if(c.parts.isEmpty())Color(style.fill) else Color.Transparent),
+            }.background(if(!proof && c.parts.isEmpty())Color(style.fill) else Color.Transparent),
             visualTransformation=androidx.compose.ui.text.input.VisualTransformation { input->
                 val styled=buildAnnotatedString {
                     append(input)
-                    for(r in c.parts){
+                    if(!proof)for(r in c.parts){
                         val face=r.style
                         addStyle(SpanStyle(color=Color(face.ink),background=Color(face.fill),
                             fontFamily=FontFamily(Fonts.paint(face).typeface),fontSize=(face.size*scale).toSp(),
@@ -478,13 +615,13 @@ private fun Input(s:Session,c:Change,left:Float,top:Float,scale:Float){
                 }
                 androidx.compose.ui.text.input.TransformedText(styled,androidx.compose.ui.text.input.OffsetMapping.Identity)
             },
-            textStyle=TextStyle(color=Color(style.ink),fontSize=pt,
+            textStyle=TextStyle(color=if(proof)Color.Transparent else Color(style.ink),textGeometricTransform=TextGeometricTransform(scaleX=style.stretch),fontSize=pt,
                 fontFamily=FontFamily(Fonts.paint(style).typeface),
                 textDirection=if(style.rtl)TextDirection.Rtl else TextDirection.Ltr,
                 textAlign=if(style.rtl)TextAlign.Right else TextAlign.Left,
                 textDecoration=if(style.underline)TextDecoration.Underline else TextDecoration.None,
                 letterSpacing=(c.span.spacing*scale).toSp(),platformStyle=PlatformTextStyle(includeFontPadding=false)),
-            singleLine=true,cursorBrush=SolidColor(Red))
+            singleLine=c.wrap==null,cursorBrush=SolidColor(Red))
     }
     LaunchedEffect(focus){focus.requestFocus()}
 }

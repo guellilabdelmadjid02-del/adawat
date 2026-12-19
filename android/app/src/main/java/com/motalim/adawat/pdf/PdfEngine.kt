@@ -42,6 +42,9 @@ object Fonts {
             "Mono" -> "monospace"
             else -> "sans-serif"
         },flags)
+        if(s.weight!=400 && s.bold==(s.weight>=600))typeface=Typeface.create(typeface,s.weight.coerceIn(1,1000),s.italic)
+        textScaleX=s.stretch
+        letterSpacing=s.tracking/(s.size*s.stretch)
         textSize=s.size
         color=s.ink
     }
@@ -80,15 +83,34 @@ object PdfEngine {
             }
         }
 
-    fun preview(file: File,page: Page,side: Int): Bitmap {
+    // Bound the allocation by the visible rectangle, never by the full zoomed page.
+    fun tile(file:File,index:Int,region:Bounds,sheet:Sheet,scale:Float):Bitmap =
+        ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY).use { fd->
+            PdfRenderer(fd).use {renderer->renderer.openPage(index).use {pg->
+                val factor=minOf(scale,2560f/max(region.w,region.h),sqrt(3000000f/(region.w*region.h)))
+                val w=ceil(region.w*factor).toInt().coerceIn(1,2560)
+                val h=ceil(region.h*factor).toInt().coerceIn(1,2560)
+                val bmp=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(Color.WHITE)
+                val transform=android.graphics.Matrix().apply {
+                    setScale(sheet.w/pg.width*w/region.w,sheet.h/pg.height*h/region.h)
+                    postTranslate(-region.x*w/region.w,-region.y*h/region.h)
+                }
+                pg.render(bmp,null,transform,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bmp
+            }}
+        }
+
+    fun preview(file: File,page: Page,side: Int,region:Bounds?=null,scale:Float=1f,
+                fallback:(Span)->Unit={}): Bitmap {
         val tmp=File.createTempFile("preview",".pdf",AdawatApp.instance.cacheDir)
         try {
-            save(file,Book(listOf(page)),tmp)
-            return render(tmp,0,side)
+            save(file,Book(listOf(page)),tmp,onFallback=fallback)
+            return if(region==null)render(tmp,0,side) else tile(tmp,0,region,page.sheet,scale)
         } finally { tmp.delete() }
     }
 
-    fun save(file: File,book: Book,dest: File,flatten:Boolean=false) {
+    fun save(file: File,book: Book,dest: File,flatten:Boolean=false,onFallback:(Span)->Unit={}) {
         require(book.pages.isNotEmpty() && file != dest)
         open(file).use { original ->
             PDDocument().use { out ->
@@ -109,7 +131,12 @@ object PdfEngine {
                         continue
                     }
                     val source=original.getPage(page.index)
-                    val draw=Inline.rewrite(original,page)
+                    val draw=Inline.rewrite(original,page){ span->
+                        onFallback(span)
+                        if(source.rotation!=span.rotation)null else runCatching {
+                            tile(file,page.index,span.bounds,source.visibleSheet(),min(8f,1200f/span.bounds.w))
+                        }.getOrNull()
+                    }
                     val target=out.importPage(source)
                     target.resources=source.resources ?: PDResources()
                     target.rotation=page.sheet.rotation
@@ -212,16 +239,21 @@ object PdfEngine {
                 runCatching { fonts.getOrPut(it) { PDType0Font.load(doc,it) } }.getOrNull()
             }
             val advance=font?.let { runCatching { it.getStringWidth(m.value)*s.size/1000 }.getOrNull() }
-            val width=targetWidth ?: advance ?: paint.measureText(m.value)
+            val width=targetWidth ?: advance?.let {it*s.stretch+s.tracking*m.value.length} ?: paint.measureText(m.value)
             val left=s.left(b,width)
             val arabic=m.value.hasArabic()
+            if(m.value.isBlank() && s.fill==0)return
             if(arabic)c.beginMarkedContent(arabicTag)
             if(s.fill!=0) c.fillBox(Bounds(min(b.x,left),b.y,max(b.w,width),max(b.h,s.size*1.2f)),s.fill)
             if(m.value.isBlank()) return
+            val alpha=Color.alpha(s.ink)/255f
+            c.saveGraphicsState()
+            if(alpha<1f)c.setGraphicsStateParameters(PDExtendedGraphicsState().apply {nonStrokingAlphaConstant=alpha})
             if(font!=null && advance!=null) {
                 c.beginText()
                 c.setFont(font,s.size)
-                c.setHorizontalScaling(if(targetWidth!=null && advance>0)100f*targetWidth/advance else 100f)
+                if(s.tracking!=0f)c.setCharacterSpacing(s.tracking/s.stretch)
+                c.setHorizontalScaling(if(advance>0)100f*(width-s.tracking*m.value.length)/advance else 100f)
                 c.setNonStrokingColor(Color.red(s.ink)/255f,Color.green(s.ink)/255f,Color.blue(s.ink)/255f)
                 c.newLineAtOffset(left,sheet.h-base)
                 c.showText(m.value)
@@ -241,6 +273,7 @@ object PdfEngine {
             }
             if(arabic)search.write(c,m,left,sheet.h-base,width)
             if(s.underline) c.fillBox(Bounds(left,base+s.size*.07f,width,max(.6f,s.size/16)),s.ink)
+            c.restoreGraphicsState()
             if(arabic)c.endMarkedContent()
         }
     }
