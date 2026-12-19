@@ -80,13 +80,14 @@ object PdfEngine {
         require(book.pages.isNotEmpty() && file != dest)
         open(file).use { original ->
             PDDocument().use { out ->
-                out.version=1.7f
+                out.document.version=1.7f
                 val fonts=mutableMapOf<File,PDType0Font>()
                 for(page in book.pages) {
                     val source=original.getPage(page.index)
+                    val draw=Inline.rewrite(original,page)
                     val target=out.importPage(source)
                     target.resources=source.resources ?: PDResources()
-                    Writer(out,target,page.sheet,fonts).append(page.marks)
+                    Writer(out,target,page.sheet,fonts).append(draw+page.marks)
                 }
                 out.save(dest)
             }
@@ -116,7 +117,7 @@ object PdfEngine {
                             c.setLineWidth(2f)
                             c.setLineCapStyle(1)
                             c.setLineJoinStyle(1)
-                            c.setStrokingColor(27,57,139)
+                            c.setStrokingColor(27f/255,57f/255,139f/255)
                             val first=m.path.first()
                             c.moveTo(first.x,sheet.h-first.y)
                             for(pt in m.path) c.lineTo(pt.x,sheet.h-pt.y)
@@ -128,7 +129,7 @@ object PdfEngine {
                         }
                         m.tool == Tool.Underline || m.tool == Tool.Strike -> {
                             c.setLineWidth(2f)
-                            if(m.tool==Tool.Underline)c.setStrokingColor(0,191,255) else c.setStrokingColor(220,25,47)
+                            if(m.tool==Tool.Underline)c.setStrokingColor(0f,191f/255,1f) else c.setStrokingColor(220f/255,25f/255,47f/255)
                             c.moveTo(b.x,sheet.h-m.lineY)
                             c.lineTo(b.right,sheet.h-m.lineY)
                             c.stroke()
@@ -152,7 +153,7 @@ object PdfEngine {
             }
         }
         fun PDPageContentStream.fillBox(b: Bounds,rgb: Int) {
-            setNonStrokingColor(Color.red(rgb),Color.green(rgb),Color.blue(rgb))
+            setNonStrokingColor(Color.red(rgb)/255f,Color.green(rgb)/255f,Color.blue(rgb)/255f)
             addRect(b.x,sheet.h-b.bottom,b.w,b.h)
             fill()
         }
@@ -172,7 +173,7 @@ object PdfEngine {
             if(font!=null && advance!=null) {
                 c.beginText()
                 c.setFont(font,s.size)
-                c.setNonStrokingColor(Color.red(s.ink),Color.green(s.ink),Color.blue(s.ink))
+                c.setNonStrokingColor(Color.red(s.ink)/255f,Color.green(s.ink)/255f,Color.blue(s.ink)/255f)
                 c.newLineAtOffset(left,sheet.h-base)
                 c.showText(m.value)
                 c.endText()

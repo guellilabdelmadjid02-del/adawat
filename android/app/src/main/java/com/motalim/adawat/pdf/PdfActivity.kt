@@ -1,5 +1,14 @@
 package com.motalim.adawat.pdf
 
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.*
+import androidx.compose.ui.geometry.*
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
@@ -27,6 +36,18 @@ val Red=Color(0xffb51f46)
 val SurfaceInk=Color(0xff242632)
 
 class Session:ViewModel(){
+    var edit by mutableStateOf<Change?>(null)
+    var field by mutableStateOf(TextFieldValue())
+    fun begin(change:Change,range:TextRange=TextRange(0,change.value.length)){
+        edit=change
+        field=TextFieldValue(change.value,range)
+    }
+    fun commit(){
+        val c=edit ?: return
+        val b=book ?: return
+        if(c!=(b.page.edits[c.span.id] ?: Change(c.span))) book=b.update(b.page.withEdit(c))
+        edit=null
+    }
     lateinit var source:File
     var book by mutableStateOf<Book?>(null)
     var tool by mutableStateOf<Tool?>(null)
@@ -95,9 +116,13 @@ class PdfActivity:ComponentActivity(){
                 s.add(mark.copy(image=file))
             }
         }
-        fun save()=output.launch(s.source.nameWithoutExtension+"-edited.pdf")
+        fun save(){s.commit();output.launch(s.source.nameWithoutExtension+"-edited.pdf")}
         var tools by remember { mutableStateOf(true) }
-        BackHandler(s.tool!=null){s.tool=null}
+        BackHandler(s.tool!=null || s.edit!=null){s.tool=null;s.edit=null}
+        if(s.edit!=null)Strip {
+            Action("Apply",true){s.commit()}
+            Action("Cancel"){s.edit=null}
+        }
         Strip {
             Action("Save",true){save()}
             Action("Export"){save()}
@@ -105,19 +130,29 @@ class PdfActivity:ComponentActivity(){
             Action("−"){s.zoom=max(.5f,s.zoom-.25f)}
             Action((s.zoom*100).toInt().toString()+"%"){s.zoom=1f}
             Action("+"){s.zoom=min(4f,s.zoom+.25f)}
-            Action("‹"){if(b.current>0)s.book=b.copy(current=b.current-1)}
+            Action("‹"){if(b.current>0){s.commit();s.book=s.book!!.copy(current=b.current-1)}}
             Action((b.current+1).toString()+" / "+b.pages.size){}
-            Action("›"){if(b.current<b.pages.lastIndex)s.book=b.copy(current=b.current+1)}
+            Action("›"){if(b.current<b.pages.lastIndex){s.commit();s.book=s.book!!.copy(current=b.current+1)}}
         }
         if(tools) Strip {
             Action("Select",s.tool==null){s.tool=null}
-            Tool.entries.forEach { t->Action("0"+(t.ordinal+1)+" "+t.title,s.tool==t){s.tool=t} }
+            Tool.entries.forEach { t->Action("0"+(t.ordinal+1)+" "+t.title,s.tool==t){s.commit();s.tool=t} }
         }
         val page=b.page
         val sheet=page.sheet
-        var bitmap by remember(page){ mutableStateOf<Bitmap?>(null) }
-        LaunchedEffect(page){
-            try { bitmap=withContext(Dispatchers.IO){PdfEngine.preview(s.source,page,1800)} }
+        var detection by remember(page.index){mutableStateOf(Detection(emptyList(),emptySet()))}
+        LaunchedEffect(page.index){
+            detection=withContext(Dispatchers.IO){
+                runCatching { PdfEngine.open(s.source).use { Inline.detect(it,page.index) } }
+                    .getOrElse { Detection(emptyList(),setOf("Text unavailable")) }
+            }
+            s.message=detection.notices.joinToString(" · ").ifEmpty { s.source.name }
+        }
+        var hover by remember(page,s.tool,s.edit?.span){mutableStateOf<Span?>(null)}
+        val mask=s.edit?.span?.let { page.withEdit(Change(it,"")) } ?: page
+        var bitmap by remember(mask){ mutableStateOf<Bitmap?>(null) }
+        LaunchedEffect(mask){
+            try { bitmap=withContext(Dispatchers.IO){PdfEngine.preview(s.source,mask,1800)} }
             catch(e:CancellationException){throw e}
             catch(_:Exception){s.message="Page could not be rendered"}
         }
@@ -136,13 +171,29 @@ class PdfActivity:ComponentActivity(){
                     else->s.add(mark)
                 }
             }
+            fun hit(pt:Pt)=detection.spans.lastOrNull { span->
+                val c=page.edits[span.id]
+                c?.value!="" && (c?.liveBox() ?: span.bounds).has(pt,3/scale)
+            }
             val bmp=bitmap
             if(bmp==null) CircularProgressIndicator(Modifier.align(Alignment.Center))
-            else Canvas(Modifier.fillMaxSize().pointerInput(page,s.tool,scale){
+            else Canvas(Modifier.fillMaxSize()
+                .pointerHoverIcon(if(hover!=null)PointerIcon.Text else PointerIcon.Default)
+                .pointerInput(detection,scale,pan,s.tool,s.edit?.span){
+                    awaitPointerEventScope {
+                        while(true){
+                            val event=awaitPointerEvent()
+                            hover=if(s.tool==null && s.edit==null && event.type==PointerEventType.Move)
+                                hit(point(event.changes.first().position)) else null
+                        }
+                    }
+                }.pointerInput(page,s.tool,scale,detection,s.edit?.span){
+                val initial=Offset(left,top)-pan
+                fun local(o:Offset)=Pt((o.x-initial.x-pan.x)/scale,(o.y-initial.y-pan.y)/scale)
                 awaitEachGesture {
                     val first=awaitFirstDown()
                     trace.clear()
-                    val start=point(first.position)
+                    val start=local(first.position)
                     if(!Bounds(0f,0f,sheet.w,sheet.h).has(start))return@awaitEachGesture
                     trace.add(start)
                     var end=first
@@ -150,18 +201,28 @@ class PdfActivity:ComponentActivity(){
                         end=awaitPointerEvent().changes.first()
                         val delta=end.position-end.previousPosition
                         if(s.tool==null)pan+=delta
-                        else if(delta.getDistance()>0)trace.add(point(end.position))
+                        else if(delta.getDistance()>0)trace.add(local(end.position))
                         end.consume()
                     }
                     if(s.tool!=null)place()
+                    else if((first.position-end.position).getDistance()<viewConfiguration.touchSlop){
+                        if(s.edit!=null)s.commit()
+                        else hit(start)?.let { s.begin(page.edits[it.id] ?: Change(it)) }
+                    }
                     trace.clear()
                 }
             }){
                 drawImage(bmp.asImageBitmap(),dstOffset=IntOffset(left.roundToInt(),top.roundToInt()),
                     dstSize=IntSize((sheet.w*scale).roundToInt(),(sheet.h*scale).roundToInt()))
                 fun at(p:Pt)=Offset(left+p.x*scale,top+p.y*scale)
+                val box=s.edit?.liveBox() ?: hover?.let { page.edits[it.id]?.liveBox() ?: it.bounds }
+                box?.let {
+                    drawRoundRect(Red,at(Pt(it.x,it.y))-Offset(4f,4f),Size(it.w*scale+8,it.h*scale+8),
+                        CornerRadius(7f),style=androidx.compose.ui.graphics.drawscope.Stroke(3f))
+                }
                 if(s.tool!=null)trace.zipWithNext().forEach { (a,c)->drawLine(Red,at(a),at(c),2*scale) }
             }
+            if(bmp!=null)s.edit?.let { Input(s,it,left,top,scale) }
         }
         s.pending?.takeIf { it.tool.textual }?.let { mark->
             var value by remember(mark){mutableStateOf("")}
@@ -182,4 +243,41 @@ fun Strip(content:@Composable RowScope.()->Unit){
 fun Action(text:String,on:Boolean=false,click:()->Unit){
     Box(Modifier.background(if(on)Red else SurfaceInk).clickable(onClick=click).heightIn(min=42.dp).padding(horizontal=10.dp),
         contentAlignment=Alignment.Center){Text(text,fontSize=13.sp,maxLines=1)}
+}
+
+
+fun Change.liveBox():Bounds {
+    val paint=Fonts.paint(style)
+    val width=max(style.size*.6f,paint.measureText(value))
+    return Bounds(style.left(span.bounds,width),span.baseline+paint.ascent(),width,paint.descent()-paint.ascent())
+}
+
+@Composable
+private fun Input(s:Session,c:Change,left:Float,top:Float,scale:Float){
+    val focus=remember {FocusRequester()}
+    val box=c.liveBox()
+    val style=c.style
+    with(LocalDensity.current){
+        val pt=(style.size*scale).toSp()
+        BasicTextField(s.field,{ next->
+            s.field=next
+            s.edit=c.copy(value=next.text,style=style.direction(next.text))
+        },Modifier.offset {IntOffset((left+box.x*scale).roundToInt(),(top+box.y*scale).roundToInt())}
+            .requiredSize((box.w*scale+4).toDp(),(box.h*scale+4).toDp())
+            .focusRequester(focus).onPreviewKeyEvent {
+                if(it.type!=KeyEventType.KeyDown)false else when(it.key){
+                    Key.Enter->{s.commit();true}
+                    Key.Escape->{s.edit=null;true}
+                    else->false
+                }
+            }.background(Color(style.fill)),
+            textStyle=TextStyle(color=Color(style.ink),fontSize=pt,
+                fontFamily=FontFamily(Fonts.paint(style).typeface),
+                textDirection=if(style.rtl)TextDirection.Rtl else TextDirection.Ltr,
+                textAlign=if(style.rtl)TextAlign.Right else TextAlign.Left,
+                textDecoration=if(style.underline)TextDecoration.Underline else TextDecoration.None,
+                letterSpacing=(c.span.spacing*scale).toSp(),platformStyle=PlatformTextStyle(includeFontPadding=false)),
+            singleLine=true,cursorBrush=SolidColor(Red))
+    }
+    LaunchedEffect(focus){focus.requestFocus()}
 }

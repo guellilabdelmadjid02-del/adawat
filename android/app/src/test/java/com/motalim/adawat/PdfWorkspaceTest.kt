@@ -24,4 +24,19 @@ class PdfWorkspaceTest {
         for(x in 11 until 154) assertTrue(m.hit(Pt(x+.5f,20f),0f))
         assertFalse(m.hit(Pt(155f,20f),0f))
     }
+
+    @Test fun replacementOrRedraw(){
+        val span=Span(1,0,"One",Bounds(2f,4f,40f,15f),15f,"Helvetica",Style(),true)
+        assertTrue(Change(span,"Two").compatible())
+        assertFalse(Change(span,"").compatible())
+        assertFalse(Change(span.copy(direct=false),"Two").compatible())
+        assertFalse(Change(span,"مرحبا").compatible())
+        assertEquals("",Page(0,page).withEdit(Change(span,"")).edits[1]?.value)
+    }
+    @Test fun typingSwitchesBaseDirection(){
+        val rtl=Style().direction("مرحبا 123")
+        assertTrue(rtl.rtl)
+        assertEquals(Align.Right,rtl.align)
+        assertEquals(Align.Left,rtl.direction("abc").align)
+    }
 }

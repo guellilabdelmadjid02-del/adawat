@@ -94,7 +94,7 @@ data class Mark(
         }
     }
 }
-data class Page(val index: Int, val sheet: Sheet, val marks: List<Mark> = emptyList())
+data class Page(val index: Int, val sheet: Sheet, val marks: List<Mark> = emptyList(), val edits: Map<Int,Change> = emptyMap())
 data class Book(val pages: List<Page>, val current: Int = 0, val enhanced: Boolean = false) {
     val page get() = pages[current]
     fun update(page: Page) = copy(pages=pages.toMutableList().apply { this[current]=page })
