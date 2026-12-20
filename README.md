@@ -1,13 +1,16 @@
 <p align="center">
-  <img src="docs/assets/hero-banner.png" alt="Adawat — an offline PDF editor for Windows and Android, styled in obsidian and crimson" width="100%">
+  <a href="https://github.com/guellilabdelmadjid02-del/adawat/releases/tag/v1.3.1"><img src="docs/assets/hero-banner.png" alt="Adawat — an offline PDF editor for Windows and Android, styled in obsidian and crimson" width="100%"></a>
 </p>
 
 <p align="center">
-  <img alt="Latest release v1.3.1" src="https://img.shields.io/badge/Release-v1.3.1-B7193F?style=for-the-badge">
-  <img alt="Windows x64 v1.3.0" src="https://img.shields.io/badge/Windows-x64%20v1.3.0-343A46?style=for-the-badge&logo=windows">
-  <img alt="Android v1.3.1" src="https://img.shields.io/badge/Android-v1.3.1-343A46?style=for-the-badge&logo=android">
-  <a href="LICENSE"><img alt="License GPL 3.0" src="https://img.shields.io/badge/License-GPL--3.0-7A1830?style=for-the-badge"></a>
-  <img alt="Copyright 2026 Abd Elmadjid Guellil" src="https://img.shields.io/badge/Enhancements-%C2%A9%202026%20Abd%20Elmadjid%20Guellil-343A46?style=for-the-badge">
+  <a href="https://github.com/guellilabdelmadjid02-del/adawat/releases/tag/v1.3.1"><img alt="Latest release v1.3.1" src="https://img.shields.io/badge/Release-v1.3.1-B7193F?style=for-the-badge"></a>
+  <a href="#downloads-and-installation"><img alt="Windows x64 v1.3.0" src="https://img.shields.io/badge/Windows-x64%20v1.3.0-343A46?style=for-the-badge&logo=windows"></a>
+  <a href="#downloads-and-installation"><img alt="Android v1.3.1" src="https://img.shields.io/badge/Android-v1.3.1-343A46?style=for-the-badge&logo=android"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/guellilabdelmadjid02-del/adawat/blob/main/LICENSE"><img alt="License GPL 3.0" src="https://img.shields.io/badge/License-GPL--3.0-7A1830?style=for-the-badge"></a>
+  <a href="https://github.com/guellilabdelmadjid02-del"><img alt="Copyright 2026 Abd Elmadjid Guellil" src="https://img.shields.io/badge/Enhancements-%C2%A9%202026%20Abd%20Elmadjid%20Guellil-343A46?style=for-the-badge"></a>
 </p>
 
 <p align="center">
