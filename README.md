@@ -87,7 +87,7 @@ The Windows executable is currently unsigned, so Windows may show a SmartScreen 
 
 ### Android
 
-Download **[Adawat-Android.apk](https://github.com/guellilabmadjid02-del/adawat/releases/download/v1.3.1/Adawat-Android.apk)** and open it on Android 10 or later. Install over v1.2.1 or v1.3.0 to update in place and keep the existing app data; the package ID and debug signing certificate are unchanged. Android may show the usual prompt for installing an APK downloaded outside Google Play. This APK is debug-signed, not Play Store release-signed.
+Download **[Adawat-Android.apk](https://github.com/guellilabdelmadjid02-del/adawat/releases/download/v1.3.1/Adawat-Android.apk)** and open it on Android 10 or later. Install over v1.2.1 or v1.3.0 to update in place and keep the existing app data; the package ID and debug signing certificate are unchanged. Android may show the usual prompt for installing an APK downloaded outside Google Play. This APK is debug-signed, not Play Store release-signed.
 
 ### Verify SHA-256 on Windows
 
