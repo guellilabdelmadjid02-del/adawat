@@ -112,6 +112,18 @@ private fun Home(onFiles: (List<Uri>) -> Unit, onLanguage: (String) -> Unit) {
                  style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(24.dp))
             LanguagePicker(onLanguage)
+            Spacer(Modifier.height(24.dp))
+            androidx.compose.material3.HorizontalDivider()
+            Spacer(Modifier.height(16.dp))
+            Text(if (L10n.isArabic) "حول أدوات" else "About Adawat",
+                style = MaterialTheme.typography.titleMedium)
+            Text("Adawat · v" + BuildConfig.VERSION_NAME,
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Text(if (L10n.isArabic) "مبني على Adawat (GPLv3) من motalim-ai" else "Based on Adawat (GPLv3) by motalim-ai",
+                style = MaterialTheme.typography.bodySmall)
+            Text(if (L10n.isArabic) "محرر PDF والتعرّف الضوئي على العربية وتحسينات الإصدار © 2026 Abd Elmadjid Guellil (guellilabdelmadjid02-del)"
+                 else "PDF Editor, Arabic OCR & release enhancements © 2026 Abd Elmadjid Guellil (guellilabdelmadjid02-del)",
+                style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }

@@ -1,12 +1,12 @@
 ﻿; Adawat for Windows: a per-user installer (no administrator rights), in Arabic or English.
 ; Built by windows/tools/build-installer.sh, which publishes the app and passes:
-;   /DArch=arm64|x64  /DSource=<published folder>  /DAppVersion=1.0.0
+;   /DArch=arm64|x64  /DSource=<published folder>  /DAppVersion=1.3.0
 
 #ifndef Arch
   #define Arch "arm64"
 #endif
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.3.0"
 #endif
 #ifndef Source
   #define Source "..\build\publish\app-" + Arch
@@ -17,11 +17,11 @@ AppId={{1243CFE4-04B5-4D94-80A5-58DAE3617C98}
 AppName=Adawat
 AppVersion={#AppVersion}
 AppVerName=Adawat {#AppVersion}
-AppPublisher=Motalim
-AppPublisherURL=https://www.youtube.com/@motalim-ai
-AppSupportURL=https://github.com/motalim-ai/adawat/issues
-AppUpdatesURL=https://github.com/motalim-ai/adawat/releases
-AppCopyright=Motalim · GPL v3
+AppPublisher=motalim-ai / Abd Elmadjid Guellil
+AppCopyright=Based on Adawat (GPLv3) by motalim-ai. PDF Editor, Arabic OCR and release enhancements (c) 2026 Abd Elmadjid Guellil (guellilabdelmadjid02-del).
+AppPublisherURL=https://github.com/guellilabdelmadjid02-del/adawat
+AppSupportURL=https://github.com/guellilabdelmadjid02-del/adawat/issues
+AppUpdatesURL=https://github.com/guellilabdelmadjid02-del/adawat/releases
 VersionInfoVersion={#AppVersion}
 DefaultDirName={autopf}\Adawat
 DefaultGroupName=Adawat

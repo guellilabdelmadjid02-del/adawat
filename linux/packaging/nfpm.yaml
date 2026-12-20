@@ -5,14 +5,14 @@ platform: linux
 version: ${VERSION}
 section: utils
 priority: optional
-maintainer: Motalim <hussein.motalim@gmail.com>
+maintainer: Abd Elmadjid Guellil
 description: |
   Convert, compress and edit any file while you drag it.
   Drag files, press Shift, Ctrl or Alt, and a wheel of choices opens under the pointer: a new format, a smaller
   file or an edited copy. Everything happens on this computer. In Arabic and English.
-vendor: Motalim
-homepage: https://github.com/motalim-ai/adawat
-license: GPL-3.0-or-later
+vendor: motalim-ai / Abd Elmadjid Guellil
+homepage: https://github.com/guellilabdelmadjid02-del/adawat
+license: GPL-3.0-only
 contents:
   - src: ${PUBLISH}/
     dst: /usr/lib/adawat

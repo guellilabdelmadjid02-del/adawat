@@ -7,9 +7,9 @@
     <LangVersion>latest</LangVersion>
     <RuntimeIdentifiers>linux-x64;linux-arm64</RuntimeIdentifiers>
     <Version>1.2.0</Version>
-    <Company>Motalim</Company>
+    <Company>motalim-ai / Abd Elmadjid Guellil</Company>
     <Product>Adawat</Product>
-    <Copyright>Motalim · GPL v3</Copyright>
+    <Copyright>Based on Adawat (GPLv3) by motalim-ai. PDF Editor, Arabic OCR and release enhancements (c) 2026 Abd Elmadjid Guellil (guellilabdelmadjid02-del).</Copyright>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 </Project>
