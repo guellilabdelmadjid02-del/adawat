@@ -209,3 +209,26 @@ internal fun MobileDock(s:Session,b:Book,style:Style?,mark:Mark?,save:()->Unit){
         }
     }
 }
+
+@Composable
+internal fun ScanBar(busy:Boolean,edited:Boolean,count:Int?,guides:Boolean,start:()->Unit,toggle:()->Unit,add:()->Unit){
+    Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=5.dp)
+        .background(chrome,RoundedCornerShape(16.dp)).padding(horizontal=10.dp,vertical=6.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        if(busy)CircularProgressIndicator(Modifier.size(20.dp),color=rose,strokeWidth=2.dp)
+        Column(Modifier.weight(1f)){
+            Text(when {
+                busy->tr("Reading page…")
+                count!=null->"$count "+tr("editable words")
+                edited->tr("Scanned background")
+                else->tr("Image-only scan")
+            },fontWeight=FontWeight.SemiBold,fontSize=13.sp,lineHeight=17.sp)
+            Text(tr(if(count==null)"Offline OCR" else "Tap a word to edit"),color=rose,fontSize=12.sp,lineHeight=16.sp)
+        }
+        if(!busy){
+            if(count==null)Action("Recognize",true,start)
+            else Action(if(guides)"Hide boxes" else "Show boxes",guides,toggle)
+            IconButton(onClick=add){Symbol("\ue262","Add text box")}
+        }
+    }
+}

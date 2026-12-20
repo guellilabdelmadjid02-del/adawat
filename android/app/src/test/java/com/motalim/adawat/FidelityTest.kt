@@ -5,6 +5,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FidelityTest {
+    @Test fun scanRetainsTintAndFindsAntialiasing(){
+        val paper=0xfffaf5ee.toInt()
+        assertEquals(ScanWord(6,8,21,16,paper),isolate(listOf(7,8,20,16),32,32){x,y->
+            if(x in 6..20 && y in 8..15)0 else paper
+        })
+    }
+    @Test fun scanRejectsTextureAndPageEdges(){
+        assertNull(isolate(listOf(10,10,20,20),32,32){x,y->x+y})
+        assertNull(isolate(listOf(0,0,10,10),32,32){_,_->error("outside")})
+    }
+    @Test fun scanRejectsBlankAndTrimsWhitespace(){
+        assertNull(isolate(listOf(4,5,12,14),20,20){_,_->1})
+        assertEquals(ScanWord(6,7,11,12,1),isolate(listOf(4,5,12,14),20,20){x,y->
+            if(x in 6..10 && y in 7..11)0 else 1
+        })
+    }
+
     @Test fun alphaRetainsNavyAndGray(){
         assertEquals(0xff1b365d.toInt(),argb(0x1b365d,1.0))
         assertEquals(0x802b2b2b.toInt(),argb(0x2b2b2b,.5))

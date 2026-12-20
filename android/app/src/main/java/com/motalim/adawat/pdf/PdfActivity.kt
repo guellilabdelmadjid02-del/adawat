@@ -143,7 +143,10 @@ class Session:ViewModel(){
                     box=if(bounds.w>m.box.w)bounds else m.box)
             }
             change(b.update(b.page.copy(marks=list)))
-        }else if(c!=(b.page.edits[c.span.id] ?: Change(c.span))) change(b.update(b.page.withEdit(c)))
+        }else if(c!=(b.page.edits[c.span.id] ?: Change(c.span))){
+            val page=if(c.span.scan!=null && c==Change(c.span))b.page.copy(edits=b.page.edits-c.span.id) else b.page.withEdit(c)
+            change(b.update(page))
+        }
         edit=null
     }
     lateinit var source:File
@@ -265,7 +268,25 @@ class PdfActivity:ComponentActivity(){
         // page orientation and overlay coordinate systems are retained on save.
         val sheet=s.edit?.let {page.sheet.copy(rotation=it.span.rotation)} ?: page.sheet
         var detection by remember(page.index){mutableStateOf(Detection(emptyList(),emptySet()))}
-        LaunchedEffect(page.index){
+        val recognized=remember(s.source){ mutableStateMapOf<Int,Detection>() }
+        var scanning by remember(page.index){mutableStateOf(false)}
+        var guides by remember(page.index){mutableStateOf(true)}
+        val scanned=recognized[page.index]
+        LaunchedEffect(page.index,scanning,scanned){
+            if(scanned!=null){
+                detection=scanned
+                return@LaunchedEffect
+            }
+            if(scanning){
+                val words=withContext(Dispatchers.IO){
+                    runCatching { PdfEngine.open(s.source).use { ScanText.detect(it.getPage(page.index),page.index) } }
+                        .getOrDefault(emptyList())
+                }
+                if(words.isEmpty())s.message="No isolated words found"
+                else recognized[page.index]=Detection(detection.spans+words,emptySet())
+                scanning=false
+                return@LaunchedEffect
+            }
             detection=withContext(Dispatchers.IO){
                 runCatching { PdfEngine.open(s.source).use { Inline.detect(it,page.index) } }
                     .getOrElse { Detection(emptyList(),setOf("Unable to read text")) }
@@ -494,7 +515,7 @@ class PdfActivity:ComponentActivity(){
                         drawLine(Red,at(Pt(sheet.w/2,0f)),at(Pt(sheet.w/2,sheet.h)),1f)
                         drawLine(Red,at(Pt(0f,sheet.h/2)),at(Pt(sheet.w,sheet.h/2)),1f)
                     }
-                    if(showBoxes(s.tool,s.find)){
+                    if(guides && (scanned==null || s.edit==null) && showBoxes(s.tool,s.find)){
                         val stroke=androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx(),
                             pathEffect=PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(),3.dp.toPx())))
                         for((run,rect) in boxes){
@@ -517,7 +538,7 @@ class PdfActivity:ComponentActivity(){
                     Text((s.zoom*100).roundToInt().toString()+"%",Modifier.clip(RoundedCornerShape(50))
                         .background(SurfaceInk).clickable {s.zoom=1f}.padding(14.dp,8.dp))
                 }
-                if(matched)Text(tr("Matched font")+" · "+change!!.style.family,
+                if(matched || change?.span?.scan!=null)Text(tr(if(change?.span?.scan!=null)"OCR · estimated font" else "Matched font")+" · "+change!!.style.family,
                     Modifier.align(Alignment.BottomCenter).background(SurfaceInk,RoundedCornerShape(12.dp)).padding(8.dp),fontSize=12.sp)
             }
         }
@@ -525,7 +546,9 @@ class PdfActivity:ComponentActivity(){
             val issue=detection.notices.firstOrNull()
             val message=s.message.takeIf {it!=s.source.name && it!="Opening PDF…"}
             val tool=s.tool
-            if(issue!=null || message!=null || tool!=null){
+            if(message==null && tool==null && (issue=="Image-only scan" || detection.editedScan || scanned!=null)){
+                ScanBar(scanning,detection.editedScan,scanned?.spans?.size,guides,{scanning=true},{guides=!guides},{s.removal=false;s.selected=-1;s.tool=Tool.Text})
+            }else if(issue!=null || message!=null || tool!=null){
                 Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
                     Text(tr(tool?.title ?: message ?: issue.orEmpty()),Modifier.weight(1f),fontSize=12.sp)
                     if(tool!=null)Action("Close"){s.tool=null}

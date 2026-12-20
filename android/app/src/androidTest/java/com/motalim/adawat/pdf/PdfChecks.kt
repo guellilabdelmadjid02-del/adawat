@@ -52,7 +52,7 @@ class PdfChecks:Instrumentation(){
             val spans=PdfEngine.open(src).use { Inline.detect(it,0).spans }
             check(spans.size==3 && spans[0].baseline==56f)
             log.appendLine("PASS detection")
-            if(mode=="word"){word()}else if(mode=="swap"){swaps()}else if(mode=="pinch"){pinch(src)}else if(mode=="forms"){verifyForms()}else if(mode=="wheel"){
+            if(mode=="law"){law()}else if(mode=="word"){word()}else if(mode=="swap"){swaps()}else if(mode=="pinch"){pinch(src)}else if(mode=="forms"){verifyForms()}else if(mode=="wheel"){
                 verifyWheel(src)
             }else if(mode=="reopen"){
                 val saved=file("arabic-vector.pdf")
@@ -137,6 +137,35 @@ class PdfChecks:Instrumentation(){
     }
 
     // Local Word-export fixture, kept outside source control like Style.pdf.
+    private fun law(){
+        val src=file("Law.pdf")
+        val book=PdfEngine.read(src)
+        val runs=PdfEngine.open(src).use { doc->
+            check(Inline.detect(doc,0).spans.isEmpty())
+            for(i in 1..2){
+                val words=ScanText.detect(doc.getPage(i),i)
+                check(words.isNotEmpty() && words.all {it.page==i})
+                log.appendLine("Page "+(i+1)+" editable words="+words.size)
+            }
+            ScanText.detect(doc.getPage(0),0)
+        }
+        log.appendLine("Page 1 editable words="+runs.size)
+        check(runs.size>=80)
+        check(runs.any {it.text=="30-90"})
+        val title=runs.first {it.text=="بحث" && it.bounds.y<120f}
+        log.appendLine(title.style.toString())
+        val saved=file("Law-edited.pdf")
+        PdfEngine.save(src,book.update(book.page.withEdit(Change(title,"عرض"))),saved)
+        PdfEngine.open(saved).use {
+            check(it.numberOfPages==3)
+            val detection=Inline.detect(it,0)
+            check(detection.editedScan && detection.spans.any {span->"عرض" in span.text})
+            val remaining=ScanText.detect(it.getPage(0),0)
+            check(remaining.any {word->word.text=="حول"} && remaining.none {word->word.text=="بحث" && word.bounds.y<120f})
+        }
+        log.appendLine("PASS scan edit")
+    }
+
     private fun word(){
         val file=file("Word.pdf")
         val book=PdfEngine.read(file)

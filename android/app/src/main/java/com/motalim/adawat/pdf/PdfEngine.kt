@@ -136,7 +136,9 @@ object PdfEngine {
                         continue
                     }
                     val source=original.getPage(page.index)
-                    val draw=Inline.rewrite(original,page){ span->
+                    val scans=page.edits.values.filter { it.span.scan!=null }
+                    val native=if(scans.isEmpty())page else page.copy(edits=page.edits.filterValues { it.span.scan==null })
+                    val draw=ScanText.replace(original,source,scans)+Inline.rewrite(original,native){ span->
                         onFallback(span)
                         if(source.rotation!=span.rotation)null else runCatching {
                             tile(file,page.index,span.bounds,source.visibleSheet(),min(8f,1200f/span.bounds.w))

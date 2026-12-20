@@ -16,8 +16,8 @@ import java.text.Bidi
 import kotlin.math.*
 
 data class Span(val id:Int,val page:Int,val text:String,val bounds:Bounds,val baseline:Float,
-                val fontName:String,val style:Style,val direct:Boolean,val spacing:Float=0f,val rotation:Int=0,val original:Original?=null)
-data class Detection(val spans:List<Span>,val notices:Set<String>)
+                val fontName:String,val style:Style,val direct:Boolean,val spacing:Float=0f,val rotation:Int=0,val original:Original?=null,val scan:ScanWord?=null)
+data class Detection(val spans:List<Span>,val notices:Set<String>,val editedScan:Boolean=false)
 data class Change(val span:Span,val value:String=span.text,val style:Style=span.style,val parts:List<Part> = emptyList(),val wrap:Float?=null){
     fun mark()=Mark(Tool.Text,span.bounds,value,style,baseline=span.baseline,parts=parts,rotation=span.rotation)
 }
@@ -295,7 +295,7 @@ object Inline {
         val scanner=scan(doc,index)
         if(scanner.entries.isEmpty() && scanner.notices.isEmpty())
             scanner.notices+=diagnosis(scanner.shows,scanner.images,scanner.paths)
-        return Detection(scanner.entries.map { it.span }.lines().flatten(),scanner.notices)
+        return Detection(scanner.entries.map { it.span }.lines().flatten(),scanner.notices,ScanText.hasScan(doc.getPage(index)))
     }
 
     // An empty TJ with the original advance removes the bytes while preserving the

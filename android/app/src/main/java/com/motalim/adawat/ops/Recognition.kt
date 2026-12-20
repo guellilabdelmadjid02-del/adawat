@@ -30,14 +30,18 @@ object Recognition {
         root.path
     }
 
-    fun text(bitmap: Bitmap, progress: (Double) -> Unit = {}): String = synchronized(lock) {
+    fun text(bitmap: Bitmap, progress: (Double) -> Unit = {}): String = recognize(bitmap, progress, false)
+
+    internal fun words(bitmap: Bitmap): String = recognize(bitmap, {}, true)
+
+    private fun recognize(bitmap:Bitmap, progress:(Double)->Unit, boxes:Boolean): String = synchronized(lock) {
         val api = TessBaseAPI { progress(it.percent / 100.0) }
         try {
             if (!api.init(dataPath, "ara+eng")) throw IllegalStateException("Text recognition could not start.")
             api.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
             api.setImage(bitmap)
-            api.getHOCRText(0) // Runs recognition with progress; the plain text below reuses the result.
-            api.utF8Text.orEmpty()
+            val html=api.getHOCRText(0) // Runs recognition with progress; the plain text below reuses the result.
+            if(boxes) html.orEmpty() else api.utF8Text.orEmpty()
         } finally {
             api.recycle()
         }
