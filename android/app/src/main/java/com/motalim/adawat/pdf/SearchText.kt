@@ -18,6 +18,30 @@ internal fun String.hasArabic()=any {it.isArabic()}
 internal fun String.visualText(rtl:Boolean)=if(rtl)reversed() else this
 
 internal class SearchText(private val doc:PDDocument){
+    private val scanFace by lazy {
+        AdawatApp.instance.resources.openRawResource(R.font.dejavu_regular).use {PDType0Font.load(doc,it,true)}
+    }
+
+    fun scan(c:PDPageContentStream,span:Span,size:Float,y:Float,left:Float,right:Float){
+        val m=Change(span).mark()
+        val visual=m.visualParts().joinToString("") { part->
+            val piece=m.value.substring(part.start,part.end)
+            if(part.style.rtl)piece.reversed().map {android.icu.lang.UCharacter.getMirror(it.code).toChar()}.joinToString("")
+            else piece
+        }
+        val text=(if(left>0)" " else "")+visual+(if(right>0)" " else "")
+        val face=scanFace
+        val advance=face.getStringWidth(text)*size/1000
+        if(advance<=0)return
+        c.beginText()
+        c.setFont(face,size)
+        c.setRenderingMode(RenderingMode.NEITHER)
+        c.setHorizontalScaling(100f*(span.bounds.w+left+right)/advance)
+        c.newLineAtOffset(span.bounds.x-left,y)
+        c.showText(text)
+        c.endText()
+    }
+
     private val faces=mutableMapOf<Int,PDType0Font>()
     private fun font(bold:Boolean):PDType0Font {
         val id=if(bold)R.font.noto_arabic_bold else R.font.noto_arabic_regular

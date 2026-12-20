@@ -52,7 +52,18 @@ class PdfChecks:Instrumentation(){
             val spans=PdfEngine.open(src).use { Inline.detect(it,0).spans }
             check(spans.size==3 && spans[0].baseline==56f)
             log.appendLine("PASS detection")
-            if(mode=="law"){law()}else if(mode=="word"){word()}else if(mode=="swap"){swaps()}else if(mode=="pinch"){pinch(src)}else if(mode=="forms"){verifyForms()}else if(mode=="wheel"){
+            if(mode=="automatic"){
+                val input=file("Law.pdf")
+                val saved=file("Automatic.pdf")
+                PdfEngine.save(input,PdfEngine.read(input),saved,recognize=true)
+                PdfEngine.open(saved).use {doc->
+                    for(i in 0..2){
+                        val words=Inline.detect(doc,i).spans
+                        log.appendLine("Page $i automatic "+words.size)
+                        check(words.isNotEmpty())
+                    }
+                }
+            }else if(mode=="fullscan"){fullScan()}else if(mode=="law"){law()}else if(mode=="word"){word()}else if(mode=="swap"){swaps()}else if(mode=="pinch"){pinch(src)}else if(mode=="forms"){verifyForms()}else if(mode=="wheel"){
                 verifyWheel(src)
             }else if(mode=="reopen"){
                 val saved=file("arabic-vector.pdf")
@@ -137,6 +148,84 @@ class PdfChecks:Instrumentation(){
     }
 
     // Local Word-export fixture, kept outside source control like Style.pdf.
+    @android.annotation.TargetApi(35)
+    private fun fullScan(){
+        val src=file("Law.pdf")
+        val book=PdfEngine.read(src)
+        val reviewed=PdfEngine.open(src).use { doc->
+            (0..2).associateWith {i->
+                val words=file("review$i.tsv").readLines()
+                val runs=ScanText.detect(doc.getPage(i),i,words.map {row->
+                    val f=row.split('\t')
+                    ScanText.Candidate(f.take(4).map(String::toInt),f[4].toInt(),f[5])
+                })
+                log.appendLine("Page $i "+runs.size+"/"+words.size+" missing "+words.indices.filter {id->runs.none {it.id==1000000+id}})
+                check(runs.size==words.size)
+                runs
+            }
+        }
+        val out=file("Searchable.pdf")
+        PdfEngine.save(src,book,out,review=reviewed)
+        val all=PdfEngine.open(out).use { doc->
+            (0..2).map {i->
+                val spans=Inline.detect(doc,i).spans
+                check(spans.toSet()==reviewed.getValue(i).toSet())
+                spans
+            }
+        }
+        val b=PdfEngine.read(out)
+        val title=all.first().single {it.text=="بحث"}
+        log.appendLine("title "+title.style)
+        log.appendLine("Faces "+all.flatten().groupingBy {it.style.family+it.style.bold}.eachCount())
+        PdfEngine.save(out,b.update(b.page.withEdit(Change(title,"عرض"))),file("Edited.pdf"))
+        val erased=file("Removed.pdf")
+        PdfEngine.save(out,b.update(b.page.redact(title,false)),erased)
+        PdfEngine.open(erased).use {doc->
+            val left=Inline.detect(doc,0).spans
+            check(left.size==all[0].size-1 && left.none {it.text=="بحث"})
+        }
+        val line=title.scanSelection(all[0],Mode.Line,b.page)
+        check(line.text=="بحث حول القانون 30-90 المتعلق بالأملاك")
+        val region=file("Region.pdf")
+        PdfEngine.save(out,b.update(b.page.redact(line,true)),region)
+        PdfEngine.open(region).use {doc->
+            check(Inline.detect(doc,0).spans.size==all[0].size-line.members.size)
+        }
+        val swaps=listOf("بحث" to "عرض","أنواع" to "أقسام","أهمية" to "قيمة")
+        val edited=b.copy(pages=b.pages.mapIndexed {i,page->
+            val (from,to)=swaps[i]
+            page.withEdit(Change(all[i].first {it.text==from},to))
+        })
+        val proof=file("ThreeEdits.pdf")
+        PdfEngine.save(out,edited,proof)
+        PdfEngine.open(proof).use {doc->
+            for(i in 0..2){
+                val words=Inline.detect(doc,i).spans
+                check(words.size==all[i].size && words.any {it.text==swaps[i].second})
+            }
+        }
+        log.appendLine("PASS all-page edits, reopen, word and line redaction")
+        val queries=listOf(listOf("بحث","بحث حول القانون","30-90","التشريع الجزائري","القانون 30-90"),
+            listOf("أنواع","الأملاك الوطنية","المرافق","سند قانوني"),
+            listOf("أهمية","14-08","قائمة المراجع","الجريدة الرسمية","52","1990","العدد 52","لسنة 1990"))
+        var errors=0
+        ParcelFileDescriptor.open(out,ParcelFileDescriptor.MODE_READ_ONLY).use {fd->
+            PdfRenderer(fd).use {reader->
+                for(i in 0..2)reader.openPage(i).use {page->
+                    for(term in queries[i]){
+                        val start=page.searchText(term).firstOrNull()?.textStartIndex
+                        val copy=start?.let {page.selectContent(SelectionBoundary(it),SelectionBoundary(it+term.length))}
+                            ?.selectedTextContents?.joinToString("") {it.text}
+                        log.appendLine("$i $term = $copy")
+                        if(copy?.trim()!=term)errors++
+                    }
+                }
+            }
+        }
+        check(errors==0)
+        log.appendLine("PASS all three pages, native search and selection")
+    }
+
     private fun law(){
         val src=file("Law.pdf")
         val book=PdfEngine.read(src)

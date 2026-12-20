@@ -32,19 +32,52 @@ object Recognition {
 
     fun text(bitmap: Bitmap, progress: (Double) -> Unit = {}): String = recognize(bitmap, progress, false)
 
-    internal fun words(bitmap: Bitmap): String = recognize(bitmap, {}, true)
+    internal fun words(bitmap: Bitmap, block:Boolean=false): String = recognize(bitmap, {}, true,block)
 
-    private fun recognize(bitmap:Bitmap, progress:(Double)->Unit, boxes:Boolean): String = synchronized(lock) {
+    private fun recognize(bitmap:Bitmap, progress:(Double)->Unit, boxes:Boolean,block:Boolean=false): String = synchronized(lock) {
         val api = TessBaseAPI { progress(it.percent / 100.0) }
         try {
             if (!api.init(dataPath, "ara+eng")) throw IllegalStateException("Text recognition could not start.")
-            api.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
+            api.pageSegMode = if(block)TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK else TessBaseAPI.PageSegMode.PSM_AUTO
             api.setImage(bitmap)
             val html=api.getHOCRText(0) // Runs recognition with progress; the plain text below reuses the result.
             if(boxes) html.orEmpty() else api.utF8Text.orEmpty()
         } finally {
             api.recycle()
         }
+    }
+
+    /** A single engine for short lines missed by automatic layout. */
+    internal fun lines(bitmap:Bitmap,rows:List<android.graphics.Rect>,arabic:Boolean):List<String> = synchronized(lock) {
+        if(rows.isEmpty())return@synchronized emptyList()
+        val api=TessBaseAPI {}
+        try {
+            check(api.init(dataPath,if(arabic)"ara" else "eng"))
+            api.pageSegMode=TessBaseAPI.PageSegMode.PSM_SINGLE_LINE
+            rows.map {r->
+                val scale=if(r.height()<60 && r.width()<3000)2 else 1
+                val part=Bitmap.createBitmap(r.width()*scale+40,r.height()*scale+40,Bitmap.Config.ARGB_8888)
+                try {
+                    val canvas=android.graphics.Canvas(part)
+                    canvas.drawColor(android.graphics.Color.WHITE)
+                    val paint=android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+                    paint.colorFilter=android.graphics.ColorMatrixColorFilter(floatArrayOf(
+                        .6f,1.2f,.2f,0f,-255f, .6f,1.2f,.2f,0f,-255f,
+                        .6f,1.2f,.2f,0f,-255f, 0f,0f,0f,1f,0f))
+                    canvas.drawBitmap(bitmap,r,android.graphics.Rect(20,20,part.width-20,part.height-20),paint)
+                    fun read(mode:Int):String {
+                        api.clear()
+                        api.pageSegMode=mode
+                        api.setImage(part)
+                        return api.utF8Text.orEmpty().trim()
+                    }
+                    read(TessBaseAPI.PageSegMode.PSM_SINGLE_LINE).ifBlank {
+                        read(if(r.width()<r.height()*4)TessBaseAPI.PageSegMode.PSM_SINGLE_WORD
+                            else TessBaseAPI.PageSegMode.PSM_RAW_LINE)
+                    }
+                } finally {part.recycle()}
+            }
+        } finally {api.recycle()}
     }
 
     /** Faces, as pixel rectangles, found by Android's own face detector. */

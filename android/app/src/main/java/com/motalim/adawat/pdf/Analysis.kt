@@ -2,11 +2,11 @@ package com.motalim.adawat.pdf
 
 import kotlin.math.abs
 
-enum class Mode { Word, Sentence, Line }
+enum class Mode { Word, Sentence, Line, Block }
 private val word=Regex("""[\p{L}\p{M}\p{N}_]+(?:[./,:@'’+\-٫٬][\p{L}\p{M}\p{N}_]+)*|[^\s]""")
 private val sentence=Regex("""(?s).+?(?:[.!?؟。]+(?=\s|$)|$)""")
 fun Mode.range(text:String,index:Int):IntRange {
-    if(this==Mode.Line)return text.indices
+    if(this==Mode.Line || this==Mode.Block)return text.indices
     return (if(this==Mode.Word)word else sentence).findAll(text)
         .firstOrNull { index in it.range }?.range ?: text.indices
 }

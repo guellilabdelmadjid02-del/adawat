@@ -103,7 +103,7 @@ private fun Commands(labels:List<String>,icons:List<String>,active:Int=-1,choose
 }
 
 @Composable
-internal fun MobileDock(s:Session,b:Book,style:Style?,mark:Mark?,save:()->Unit){
+internal fun MobileDock(s:Session,b:Book,style:Style?,mark:Mark?,scan:Boolean,save:()->Unit){
     val panel=s.panel
     val editing=s.edit!=null
     val config=LocalConfiguration.current
@@ -126,7 +126,7 @@ internal fun MobileDock(s:Session,b:Book,style:Style?,mark:Mark?,save:()->Unit){
                     "Edit"->{
                         if(!editing)Strip {
                             Action("Select",s.tool==null){s.tool=null;s.selected=-1;s.panel=""}
-                            for(mode in Mode.entries)Action(mode.name,mode==s.mode){s.mode=mode;s.panel=""}
+                            for(mode in Mode.entries)if(mode!=Mode.Block || scan)Action(mode.name,mode==s.mode){s.mode=mode;s.panel=""}
                         }
                         if(style!=null){
                             if(!editing && mark!=null && mark.rotation==b.page.sheet.rotation)
@@ -223,7 +223,7 @@ internal fun ScanBar(busy:Boolean,edited:Boolean,count:Int?,guides:Boolean,start
                 edited->tr("Scanned background")
                 else->tr("Image-only scan")
             },fontWeight=FontWeight.SemiBold,fontSize=13.sp,lineHeight=17.sp)
-            Text(tr(if(count==null)"Offline OCR" else "Tap a word to edit"),color=rose,fontSize=12.sp,lineHeight=16.sp)
+            Text(tr(if(count==null)"Offline OCR · all pages on save" else "Tap a word to edit"),color=rose,fontSize=12.sp,lineHeight=16.sp)
         }
         if(!busy){
             if(count==null)Action("Recognize",true,start)

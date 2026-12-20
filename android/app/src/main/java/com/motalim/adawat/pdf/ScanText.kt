@@ -12,7 +12,7 @@ import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.util.Matrix
 import org.jsoup.Jsoup
 
-data class ScanWord(val left:Int,val top:Int,val right:Int,val bottom:Int,val paper:Int,val thickness:Float=0f)
+data class ScanWord(val left:Int,val top:Int,val right:Int,val bottom:Int,val paper:Int,val thickness:Float=0f,val line:Int=0)
 
 internal object ScanText {
     private val editedScan=COSName.getPDFName("AdawatEditedScan")
@@ -56,24 +56,126 @@ internal object ScanText {
     }
 
     private val bbox=Regex("""bbox (\d+) (\d+) (\d+) (\d+)""")
-    fun detect(page:PDPage,index:Int):List<Span> {
+    data class Candidate(val rect:List<Int>,val line:Int,val text:String)
+
+    private fun recognize(bmp:Bitmap):List<Candidate>{
+        fun parse(html:String)=Jsoup.parse(html).select(".ocrx_word").mapNotNull {node->
+            val text=node.text().replace(Regex("[\u200e\u200f\u202a-\u202e]"),"").trim()
+            val raw=bbox.find(node.attr("title"))?.groupValues?.drop(1)?.map(String::toInt) ?: return@mapNotNull null
+            val line=bbox.find(node.parent()?.attr("title").orEmpty())?.groupValues?.get(2)?.toInt() ?: raw[1]
+            if(text.isBlank())null else Candidate(raw,line,text)
+        }
+        // Automatic layout sometimes drops entire short lines. Retry as one
+        // block and keep non-overlapping words, retaining the primary line IDs.
+        val primary=parse(Recognition.words(bmp))
+        val extra=parse(Recognition.words(bmp,true)).mapNotNull {candidate->
+            val (l,t,r,b)=candidate.rect
+            val row=primary.filter {it.rect[1]<(b+t)/2 && it.rect[3]>(b+t)/2}
+            if(row.any {it.rect[0]<r && it.rect[2]>l})null
+            else candidate.copy(line=row.firstOrNull()?.line ?: candidate.line)
+        }
+        val known=(primary+extra).filter {
+            isolate(it.rect,bmp.width,bmp.height,bmp::getPixel)!=null
+        }
+        val rows=missingRows(bmp,known)
+        val arabic=known.count {it.text.hasArabic()}>known.size/2
+        val recovered=Recognition.lines(bmp,rows,arabic).flatMapIndexed {i,raw->
+            val box=rows[i]
+            val tokens=raw.replace(Regex("[\u200e\u200f\u202a-\u202e]"),"")
+                .trim().split(Regex("\\s+")).filter {it.isNotBlank()}
+            // Only infer gaps on isolated lines with a uniform margin.
+            val paper=bmp.getPixel(box.left,box.top)
+            val columns=(box.left until box.right).filter {x->
+                (box.top until box.bottom).any {y->bmp.getPixel(x,y)!=paper}
+            }
+            val gaps=columns.zipWithNext().filter {(l,r)->r-l>=3}
+                .sortedByDescending {(l,r)->r-l}
+            if(tokens.isEmpty() || columns.isEmpty() || gaps.size<tokens.size-1)return@flatMapIndexed emptyList()
+            val cuts=gaps.take(tokens.size-1).sortedBy {it.first}
+            val spans=(listOf(columns.first())+cuts.map {it.second})
+                .zip(cuts.map {it.first+1}+listOf(columns.last()+1))
+            tokens.zip(if(tokens.joinToString(" ").rightToLeft())spans.asReversed() else spans).map { (value,x)->
+                Candidate(listOf(x.first,box.top,x.second,box.bottom),box.top,value)
+            }
+        }
+        // Some OCR runs include their separate list number inside the
+        // neighbouring word box. Split at the intervening paper before masking.
+        return (known+recovered).groupBy {it.line}.values.flatMap {row->
+            row.map {word->
+                val (l,t,r,b)=word.rect
+                val prefix=row.firstOrNull { other->
+                    other!==word && other.rect[0]>l && other.rect[2]>=r-2 &&
+                        other.rect[0]<r && other.text.firstOrNull()?.isDigit()==true
+                }
+                if(prefix==null)word else {
+                    val gap=(prefix.rect[0]-1 downTo l+3).firstOrNull {x->
+                        (t until b).all {y->bmp.getPixel(x,y)==bmp.getPixel(0,0)}
+                    }
+                    if(gap==null)word else word.copy(rect=listOf(l,t,gap,b))
+                }
+            }
+        }
+    }
+
+    // Project foreground rows only on uniform scans. Skip rules and occupied
+    // lines, keeping a small margin around disconnected accents and dots.
+    private fun missingRows(bmp:Bitmap,known:List<Candidate>):List<android.graphics.Rect>{
+        val pixels=IntArray(bmp.width)
+        val bg=bmp.getPixel(0,0)
+        val rows=mutableListOf<android.graphics.Rect>()
+        for(y in 0 until bmp.height){
+            bmp.getPixels(pixels,0,bmp.width,0,y,bmp.width,1)
+            val start=pixels.indexOfFirst {it!=bg}
+            if(start<0 || pixels.count {it!=bg}>bmp.width*.78)continue
+            val end=pixels.indexOfLast {it!=bg}+1
+            val row=rows.lastOrNull()
+            if(row!=null && y-row.bottom<=5)row.union(start,y,end,y+1)
+            else rows.add(android.graphics.Rect(start,y,end,y+1))
+        }
+        return rows.filter {r->
+            r.height() in 7..bmp.height/6 && r.width()>4 &&
+                known.none {it.rect[1]<r.centerY() && it.rect[3]>r.centerY()}
+        }.take(64).onEach {
+            it.inset(-8,-5)
+            it.intersect(0,0,bmp.width,bmp.height)
+        }
+    }
+
+    fun detect(page:PDPage,index:Int,review:List<Candidate>?=null):List<Span> {
         val src=image(page) ?: return emptyList()
         val bmp=src.image.image
         val dx=src.area.w/bmp.width
         val dy=src.area.h/bmp.height
         try {
-            val words=Jsoup.parse(Recognition.words(bmp)).select(".ocrx_word")
-            return words.mapIndexedNotNull { i,node->
-                val text=node.text().replace(Regex("[\u200e\u200f\u202a-\u202e]"),"").trim()
-                val raw=bbox.find(node.attr("title"))?.destructured?.toList()?.map(String::toInt) ?: return@mapIndexedNotNull null
+            val words=review ?: recognize(bmp)
+            return words.mapIndexedNotNull {i,record->
+                val raw=record.rect
+                var text=record.text
                 if(text.isBlank())return@mapIndexedNotNull null
                 val word=isolate(raw,bmp.width,bmp.height,bmp::getPixel) ?: return@mapIndexedNotNull null
                 val (l,t,r,b)=word
                 val tile=Bitmap.createBitmap(bmp,l,t,r-l,b-t)
-                val ink=try {tile.ink()} finally {tile.recycle()} ?: return@mapIndexedNotNull null
+
                 val box=Bounds(src.area.x+l*dx,src.area.y+t*dy,(r-l)*dx,(b-t)*dy)
-                val style=Style(if(text.hasArabic())"Naskh" else "Sans",box.h,bold=ink.thickness*dy>1.1f,ink=ink.rgb).direction(text)
-                val span=Span(1000000+i,index,text,box,box.y+box.h,"OCR",style,false,scan=word.copy(thickness=ink.thickness*dy))
+                val ink:Ink
+                val style:Style
+                try {
+                    ink=tile.ink() ?: return@mapIndexedNotNull null
+                    val normal=tileStyle(tile,text,box,ink,dy,word.paper)
+                    // Single-word segmentation can return visual order. Only
+                    // reverse plain Arabic if the ink independently confirms it.
+                    style=if(review==null && text.length>2 && text.all {it.isArabic() && it.isLetter()} &&
+                        words.count {it.line==record.line}==1){
+                        val flipped=tileStyle(tile,text.reversed(),box,ink,dy,word.paper)
+                        if(flipped.second<normal.second*.75){
+                            text=text.reversed()
+                            flipped.first
+                        }else normal.first
+                    }else normal.first
+                } finally {tile.recycle()}
+                val bullet=text in listOf("*","٠","•") && r-l in (b-t-2)..(b-t+2) &&
+                    words.any {it.line==record.line && it.rect[2]<l && it.text.hasArabic()}
+                val span=Span(1000000+i,index,if(bullet)"•" else text,box,box.y+box.h,"OCR",style,false,scan=word.copy(line=record.line,thickness=ink.thickness*dy))
                 val mark=fit(Change(span))
                 span.copy(style=mark.style,baseline=mark.baseline!!)
             }
@@ -82,7 +184,7 @@ internal object ScanText {
 
     private fun fit(c:Change):Mark {
         val mark=c.mark()
-        if(c.style!=c.span.style || c.parts.isNotEmpty() || c.value.isBlank())return mark
+        if(c.span.members.isNotEmpty() || c.style!=c.span.style || c.parts.isNotEmpty() || c.value.isBlank())return mark
         val paint=Fonts.paint(c.style.copy(size=64f,stretch=1f))
         val path=Path()
         val text=if(c.value.hasArabic() && c.value.length<=c.span.text.length+1)c.value else c.span.text
@@ -93,13 +195,16 @@ internal object ScanText {
         if(rect.isEmpty)return mark
         val box=mark.box
         // Compensate for thin Naskh strokes on heavy raster headings.
-        val stroke=if(text.hasArabic() && c.style.bold)
+        val stroke=if(c.style.family!="DejaVu" && text.hasArabic() && c.style.bold)
             (requireNotNull(c.span.scan).thickness-box.h*.060f).coerceIn(0f,box.h*.09f) else 0f
-        val scale=((box.h-stroke)/rect.height()).coerceIn(.06f,2f)
+        // Preserve the source baseline and em on replacement. Different
+        // letters have different ascenders, dots and descending strokes.
+        val changed=c.value!=c.span.text
+        val scale=if(changed)c.style.size/64 else ((box.h-stroke)/rect.height()).coerceIn(.06f,2f)
         val stretch=((box.w-stroke)/(rect.width()*scale)).coerceIn(.55f,2.1f)
         val width=paint.measureText(text)*scale*stretch
         return mark.copy(box=box.copy(x=box.x+stroke/2-rect.left*scale*stretch,w=width),
-            style=c.style.copy(size=64*scale,stretch=stretch,outlineWidth=stroke),baseline=box.y+stroke/2-rect.top*scale)
+            style=c.style.copy(size=64*scale,stretch=stretch,outlineWidth=stroke),baseline=if(changed)c.span.baseline else box.y+stroke/2-rect.top*scale)
     }
 
     fun replace(doc:PDDocument,page:PDPage,changes:List<Change>):List<Mark> {
@@ -110,6 +215,8 @@ internal object ScanText {
         im.cosObject.createInputStream().use { java.io.DataInputStream(it).readFully(pixels) }
         for(c in changes){
             val w=requireNotNull(c.span.scan)
+            require(w.left>=0 && w.top>=0 && w.right<=im.width && w.bottom<=im.height &&
+                w.left<w.right && w.top<w.bottom)
             for(y in w.top until w.bottom)for(x in w.left until w.right){
                 val j=(y*im.width+x)*3
                 pixels[j]=(w.paper shr 16).toByte()

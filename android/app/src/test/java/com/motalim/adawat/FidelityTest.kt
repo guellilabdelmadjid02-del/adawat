@@ -5,6 +5,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FidelityTest {
+    @Test fun scannedLineRetainsWordMasksAndHistory(){
+        val page=Page(0,Sheet(600f,800f))
+        fun word(id:Int,x:Int,value:String,line:Int)=Span(id,0,value,Bounds(x.toFloat(),line.toFloat(),32f,12f),
+            line+10f,"OCR",Style(rtl=true),false,scan=ScanWord(x,line,x+32,line+12,-1,line=line))
+        val a=word(1000000,120,"بحث",20)
+        val b=word(1000001,85,"حول",20)
+        val c=word(1000002,120,"القانون",38)
+        val list=listOf(a,b,c)
+        assertEquals(a,a.scanSelection(list,Mode.Word,page))
+        val line=a.scanSelection(list,Mode.Line,page)
+        assertEquals("بحث حول",line.text)
+        assertEquals(3,a.scanSelection(list,Mode.Block,page).members.size)
+        val edited=page.withEdit(Change(line,"عرض حول"))
+        assertEquals(setOf(a.id,b.id),edited.edits.keys)
+        assertEquals("",edited.edits[b.id]?.value)
+        assertEquals(a,a.scanSelection(list,Mode.Line,edited))
+        assertEquals(2,page.redact(line,false).edits.size)
+        assertTrue(page.edits.isEmpty())
+    }
+    @Test fun digitalFaceResolution(){
+        assertEquals("DejaVu",familyFor("ABCDEF+DejaVuSans-Bold",true))
+        assertEquals("Mono",familyFor("DejaVuSansMono",true))
+    }
+
     @Test fun scanRetainsTintAndFindsAntialiasing(){
         val paper=0xfffaf5ee.toInt()
         assertEquals(ScanWord(6,8,21,16,paper),isolate(listOf(7,8,20,16),32,32){x,y->

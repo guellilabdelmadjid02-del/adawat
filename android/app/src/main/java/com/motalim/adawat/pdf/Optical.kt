@@ -105,3 +105,44 @@ internal fun Change.matchedMarks(sample:(Span)->Bitmap?):List<Mark>{
             box=span.bounds.copy(w=width,x=style.left(span.bounds,width),y=span.bounds.y+leading*i))
     }
 }
+
+// Compare the entire ink mask, including dots, bowls and descenders. Mapping
+// candidate paths to the same grid separates typeface from nominal point size.
+internal fun tileStyle(tile:Bitmap,text:String,box:Bounds,ink:Ink,dy:Float,paper:Int):Pair<Style,Long> {
+    val base=Style("DejaVu",box.h,bold=ink.thickness*dy>1.1f,ink=ink.rgb).direction(text)
+    if(!text.hasArabic() || tile.width*tile.height>120000)return base to Long.MAX_VALUE
+    val source=IntArray(tile.width*tile.height)
+    tile.getPixels(source,0,tile.width,0,0,tile.width,tile.height)
+    fun luma(c:Int)=((c shr 16 and 255)*3+(c shr 8 and 255)*6+(c and 255))/10
+    val bg=luma(paper)
+    val contrast=luma(ink.rgb)-bg
+    if(abs(contrast)<15)return base to Long.MAX_VALUE
+    for(i in source.indices)source[i]=((luma(source[i])-bg)*255/contrast).coerceIn(0,255)
+    val test=Bitmap.createBitmap(tile.width,tile.height,Bitmap.Config.ARGB_8888)
+    val sample=IntArray(source.size)
+    var best=base
+    var error=Long.MAX_VALUE
+    try {
+        for(family in listOf("DejaVu","Naskh","Arabic Sans"))for(bold in listOf(false,true)){
+            val candidate=base.copy(family=family,bold=bold)
+            val paint=Fonts.paint(candidate.copy(size=64f,ink=android.graphics.Color.BLACK))
+            val path=Path()
+            paint.getTextPath(text,0,text.length,0f,0f,path)
+            val bounds=RectF()
+            @Suppress("DEPRECATION")
+            path.computeBounds(bounds,true)
+            if(bounds.isEmpty)continue
+            test.eraseColor(0)
+            android.graphics.Canvas(test).apply {
+                scale(tile.width/bounds.width(),tile.height/bounds.height())
+                translate(-bounds.left,-bounds.top)
+                drawPath(path,paint)
+            }
+            test.getPixels(sample,0,tile.width,0,0,tile.width,tile.height)
+            var score=0L
+            for(i in source.indices)score+=abs(source[i]-(sample[i] ushr 24))
+            if(score<error){best=candidate;error=score}
+        }
+    } finally {test.recycle()}
+    return best to error
+}

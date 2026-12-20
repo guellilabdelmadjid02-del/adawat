@@ -143,12 +143,14 @@ class Session:ViewModel(){
                     box=if(bounds.w>m.box.w)bounds else m.box)
             }
             change(b.update(b.page.copy(marks=list)))
-        }else if(c!=(b.page.edits[c.span.id] ?: Change(c.span))){
-            val page=if(c.span.scan!=null && c==Change(c.span))b.page.copy(edits=b.page.edits-c.span.id) else b.page.withEdit(c)
+        }else if(c!=(b.page.edits[c.span.id] ?: c.span.initialChange())){
+            val page=if(c.span.scan!=null && c==c.span.initialChange())b.page.copy(edits=b.page.edits-c.span.id-c.span.members.map {it.id}.toSet()) else b.page.withEdit(c)
             change(b.update(page))
         }
         edit=null
     }
+    val recognized=mutableStateMapOf<Int,Detection>()
+    var saving by mutableStateOf(false)
     lateinit var source:File
     var book by mutableStateOf<Book?>(null)
     var tool by mutableStateOf<Tool?>(null)
@@ -213,18 +215,24 @@ class PdfActivity:ComponentActivity(){
 
     private fun write(uri:Uri){
         val snapshot=s.book ?: return
+        if(s.saving)return
+        val cache=s.recognized.mapValues {(_,d)->d.spans.filter {it.scan!=null}}
+        val flat=s.flatten
+        s.saving=true
         s.work {
-            withContext(Dispatchers.IO){
-                val tmp=File.createTempFile("save",".pdf",cacheDir)
-                try {
-                    PdfEngine.save(s.source,snapshot,tmp,s.flatten)
-                    requireNotNull(contentResolver.openOutputStream(uri,"wt")).use { out ->
-                        tmp.inputStream().use { it.copyTo(out) }
-                    }
-                } finally { tmp.delete() }
-            }
-            s.saved=snapshot
-            s.message="Saved PDF"
+            try {
+                withContext(Dispatchers.IO){
+                    val tmp=File.createTempFile("save",".pdf",cacheDir)
+                    try {
+                        PdfEngine.save(s.source,snapshot,tmp,flat,recognize=cache.isNotEmpty(),review=cache)
+                        requireNotNull(contentResolver.openOutputStream(uri,"wt")).use { out ->
+                            tmp.inputStream().use { it.copyTo(out) }
+                        }
+                    } finally { tmp.delete() }
+                }
+                s.saved=snapshot
+                s.message="Saved PDF"
+            } finally {s.saving=false}
         }
     }
 
@@ -246,10 +254,14 @@ class PdfActivity:ComponentActivity(){
             output.launch(s.source.nameWithoutExtension+if(flatten)"-flat.pdf" else "-edited.pdf")
         }
         fun save(){
+            if(s.saving)return
             s.commit()
-            warnings=s.book!!.warnings { Fonts.file(it)!=null }
+            warnings=s.book!!.warnings { it.family in listOf("DejaVu","Arabic Sans") || Fonts.file(it)!=null }
             if(warnings.isEmpty())launch(false)
         }
+        if(s.saving)AlertDialog(onDismissRequest={},confirmButton={},
+            title={Text(tr(if(s.recognized.isEmpty())"Saving PDF…" else "Making scans searchable…"))},
+            text={LinearProgressIndicator(Modifier.fillMaxWidth())})
         if(warnings.isNotEmpty())AlertDialog(onDismissRequest={warnings=emptySet()},title={Text(tr("Preflight"))},
             text={Text(warnings.joinToString("\n",transform=::tr))},confirmButton={TextButton(onClick={launch(false)}){Text(tr("Save"))}},
             dismissButton={if(b.pages.any {it.redacted})TextButton(onClick={launch(true)}){Text(tr("Flatten redactions"))}})
@@ -268,7 +280,7 @@ class PdfActivity:ComponentActivity(){
         // page orientation and overlay coordinate systems are retained on save.
         val sheet=s.edit?.let {page.sheet.copy(rotation=it.span.rotation)} ?: page.sheet
         var detection by remember(page.index){mutableStateOf(Detection(emptyList(),emptySet()))}
-        val recognized=remember(s.source){ mutableStateMapOf<Int,Detection>() }
+        val recognized=s.recognized
         var scanning by remember(page.index){mutableStateOf(false)}
         var guides by remember(page.index){mutableStateOf(true)}
         val scanned=recognized[page.index]
@@ -283,7 +295,9 @@ class PdfActivity:ComponentActivity(){
                         .getOrDefault(emptyList())
                 }
                 if(words.isEmpty())s.message="No isolated words found"
-                else recognized[page.index]=Detection(detection.spans+words,emptySet())
+                else {
+                    recognized[page.index]=Detection(detection.spans+words,emptySet())
+                }
                 scanning=false
                 return@LaunchedEffect
             }
@@ -311,7 +325,7 @@ class PdfActivity:ComponentActivity(){
         var proof by remember(change,mask){mutableStateOf<Bitmap?>(null)}
         var matched by remember(change){mutableStateOf(false)}
         val proofPage=change?.let {
-            if(it==Change(it.span))page.copy(sheet=sheet,edits=page.edits-it.span.id)
+            if(it==it.span.initialChange())page.copy(sheet=sheet,edits=page.edits-it.span.id)
             else page.withEdit(it).copy(sheet=sheet)
         }
         LaunchedEffect(change,mask){
@@ -373,7 +387,7 @@ class PdfActivity:ComponentActivity(){
                 val radius=with(LocalDensity.current){9.dp.toPx()}
                 fun hit(pt:Pt)=boxes.nearest(pt,(if(s.removal)2f else radius)/current().scale)
                 fun select(span:Span,pt:Pt):Pair<Bounds,TextRange>{
-                    val c=page.edits[span.id] ?: Change(span)
+                    val c=page.edits[span.id] ?: span.initialChange()
                     val box=if(page.edits.containsKey(span.id))c.liveBox() else span.bounds
                     val fraction=((span.inRun(pt).x-box.x)/box.w).coerceIn(0f,1f)
                     val layout=c.hitLayout(c.wrap)
@@ -493,9 +507,10 @@ class PdfActivity:ComponentActivity(){
                                     if(s.book?.page!=page || s.tool!=null || s.edit!=null)return@launch
                                     s.selected=page.marks.indexOfLast { it.hit(sheet.copy(rotation=it.rotation).display(sheet.pdf(start)),5/current().scale) }
                                     if(s.selected<0 || s.removal)hit(start)?.let {
-                                        if(s.removal)s.target=it else {
-                                            val c=page.edits[it.id] ?: Change(it)
-                                            s.begin(c,select(it,start).second)
+                                        val span=it.scanSelection(detection.spans,s.mode,page)
+                                        if(s.removal)s.target=span else {
+                                            val c=page.edits[span.id] ?: span.initialChange()
+                                            s.begin(c,select(span,start).second)
                                         }
                                     }
                                 }
@@ -515,7 +530,7 @@ class PdfActivity:ComponentActivity(){
                         drawLine(Red,at(Pt(sheet.w/2,0f)),at(Pt(sheet.w/2,sheet.h)),1f)
                         drawLine(Red,at(Pt(0f,sheet.h/2)),at(Pt(sheet.w,sheet.h/2)),1f)
                     }
-                    if(guides && (scanned==null || s.edit==null) && showBoxes(s.tool,s.find)){
+                    if(guides && (s.edit?.span?.scan==null) && showBoxes(s.tool,s.find)){
                         val stroke=androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx(),
                             pathEffect=PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(),3.dp.toPx())))
                         for((run,rect) in boxes){
@@ -544,10 +559,11 @@ class PdfActivity:ComponentActivity(){
         }
         if(s.panel.isEmpty() && s.edit==null){
             val issue=detection.notices.firstOrNull()
+            val mapped=scanned ?: detection.takeIf { it.spans.any {word->word.scan!=null} }
             val message=s.message.takeIf {it!=s.source.name && it!="Opening PDF…"}
             val tool=s.tool
-            if(message==null && tool==null && (issue=="Image-only scan" || detection.editedScan || scanned!=null)){
-                ScanBar(scanning,detection.editedScan,scanned?.spans?.size,guides,{scanning=true},{guides=!guides},{s.removal=false;s.selected=-1;s.tool=Tool.Text})
+            if(message==null && tool==null && (issue=="Image-only scan" || detection.editedScan || mapped!=null)){
+                ScanBar(scanning,detection.editedScan,mapped?.spans?.size,guides,{scanning=true},{guides=!guides},{s.removal=false;s.selected=-1;s.tool=Tool.Text})
             }else if(issue!=null || message!=null || tool!=null){
                 Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
                     Text(tr(tool?.title ?: message ?: issue.orEmpty()),Modifier.weight(1f),fontSize=12.sp)
@@ -557,7 +573,7 @@ class PdfActivity:ComponentActivity(){
                 }
             }
         }
-        MobileDock(s,b,style,mark,::save)
+        MobileDock(s,b,style,mark,detection.spans.any {it.scan!=null},::save)
         s.pending?.takeIf { it.tool.textual }?.let { mark->
             var value by remember(mark){mutableStateOf("")}
             AlertDialog(onDismissRequest={s.pending=null},title={Text(tr(mark.tool.title))},

@@ -16,7 +16,7 @@ import java.text.Bidi
 import kotlin.math.*
 
 data class Span(val id:Int,val page:Int,val text:String,val bounds:Bounds,val baseline:Float,
-                val fontName:String,val style:Style,val direct:Boolean,val spacing:Float=0f,val rotation:Int=0,val original:Original?=null,val scan:ScanWord?=null)
+                val fontName:String,val style:Style,val direct:Boolean,val spacing:Float=0f,val rotation:Int=0,val original:Original?=null,val scan:ScanWord?=null,val members:List<Span> = emptyList())
 data class Detection(val spans:List<Span>,val notices:Set<String>,val editedScan:Boolean=false)
 data class Change(val span:Span,val value:String=span.text,val style:Style=span.style,val parts:List<Part> = emptyList(),val wrap:Float?=null){
     fun mark()=Mark(Tool.Text,span.bounds,value,style,baseline=span.baseline,parts=parts,rotation=span.rotation)
@@ -292,7 +292,13 @@ private class Scanner(val pageNumber:Int,val page:PDPage):PDFTextStripper(){
 object Inline {
     private fun scan(doc:PDDocument,index:Int)=Scanner(index,doc.getPage(index)).apply { getText(doc) }
     fun detect(doc:PDDocument,index:Int):Detection {
-        val scanner=scan(doc,index)
+        val page=doc.getPage(index)
+        val contents=page.cosObject.getItem(COSName.CONTENTS)
+        val words=ScanLayer.read(page,index,detach=true)
+        val scanner=try { scan(doc,index) } finally {
+            if(words!=null)page.cosObject.setItem(COSName.CONTENTS,contents)
+        }
+        if(words!=null)return Detection((scanner.entries.map {it.span}+words).lines().flatten(),scanner.notices)
         if(scanner.entries.isEmpty() && scanner.notices.isEmpty())
             scanner.notices+=diagnosis(scanner.shows,scanner.images,scanner.paths)
         return Detection(scanner.entries.map { it.span }.lines().flatten(),scanner.notices,ScanText.hasScan(doc.getPage(index)))
@@ -414,4 +420,12 @@ object Inline {
 }
 fun Change.compatible()=parts.isEmpty() && span.direct && style==span.style && !style.rtl &&
     value.isNotEmpty() && value.all {it.code in 32..126}
-fun Page.withEdit(change:Change)=copy(edits=edits+(change.span.id to change))
+fun Page.withEdit(change:Change):Page {
+    val group=change.span.members
+    if(group.isEmpty())return copy(edits=edits+(change.span.id to change))
+    // One history entry, with a separate pixel mask for every source word.
+    val next=edits.toMutableMap()
+    for(word in group)next[word.id]=Change(word,"")
+    next[change.span.id]=change
+    return copy(edits=next)
+}

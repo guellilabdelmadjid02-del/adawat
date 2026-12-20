@@ -19,6 +19,7 @@ data class Original(
 internal fun familyFor(name:String,naskh:Boolean):String {
     val n=name.lowercase().substringAfter('+')
     return when {
+        "dejavusans" in n && "mono" !in n->"DejaVu"
         listOf("mono","courier","consolas").any(n::contains)->"Mono"
         listOf("sans","cairo","tajawal","segoe","arial","calibri","helvetica","kufi").any(n::contains)->"Sans"
         listOf("naskh","amiri","traditionalarabic","traditional arabic","scheherazade").any(n::contains)->if(naskh)"Naskh" else "Serif"

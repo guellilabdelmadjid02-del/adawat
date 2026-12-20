@@ -15,7 +15,7 @@ import java.io.File
 import kotlin.math.*
 
 object Fonts {
-    val families by lazy { listOf("Sans","Serif","Mono")+listOf("Naskh").filter {file(Style(it))!=null} }
+    val families by lazy { listOf("Sans","Serif","Mono","DejaVu","Arabic Sans")+listOf("Naskh").filter {file(Style(it))!=null} }
     private val faces=android.util.LruCache<String,Typeface>(24)
     fun file(s: Style): File? {
         val variant = when {
@@ -37,11 +37,16 @@ object Fonts {
         val path=file(s)?.absolutePath
         val resolved=path?.let { faces.get(it) ?: runCatching {Typeface.createFromFile(it)}.getOrNull()?.also {face->faces.put(it,face)} }
         val flags=(if(s.bold)1 else 0) or (if(s.italic)2 else 0)
-        typeface = if(resolved!=null)Typeface.create(resolved,flags) else Typeface.create(when(s.family) {
+        typeface = if(s.family=="DejaVu")AdawatApp.instance.resources.getFont(
+            if(s.bold)com.motalim.adawat.R.font.dejavu_bold else com.motalim.adawat.R.font.dejavu_regular)
+        else if(s.family=="Arabic Sans")AdawatApp.instance.resources.getFont(
+            if(s.bold)com.motalim.adawat.R.font.noto_arabic_bold else com.motalim.adawat.R.font.noto_arabic_regular)
+        else if(resolved!=null)Typeface.create(resolved,flags) else Typeface.create(when(s.family) {
             "Serif" -> "serif"
             "Mono" -> "monospace"
             else -> "sans-serif"
         },flags)
+        if(s.family in listOf("DejaVu","Arabic Sans") && s.italic)textSkewX=-.2f
         if(s.weight!=400 && s.bold==(s.weight>=600))typeface=Typeface.create(typeface,s.weight.coerceIn(1,1000),s.italic)
         if(s.outlineWidth>0f){
             style=Paint.Style.FILL_AND_STROKE
@@ -110,12 +115,12 @@ object PdfEngine {
                 fallback:(Span)->Unit={}): Bitmap {
         val tmp=File.createTempFile("preview",".pdf",AdawatApp.instance.cacheDir)
         try {
-            save(file,Book(listOf(page)),tmp,onFallback=fallback)
+            save(file,Book(listOf(page)),tmp,previewOnly=true,onFallback=fallback)
             return if(region==null)render(tmp,0,side) else tile(tmp,0,region,page.sheet,scale)
         } finally { tmp.delete() }
     }
 
-    fun save(file: File,book: Book,dest: File,flatten:Boolean=false,onFallback:(Span)->Unit={}) {
+    fun save(file: File,book: Book,dest: File,flatten:Boolean=false,recognize:Boolean=false,review:Map<Int,List<Span>> = emptyMap(),previewOnly:Boolean=false,onFallback:(Span)->Unit={}) {
         require(book.pages.isNotEmpty() && file != dest)
         open(file).use { original ->
             PDDocument().use { out ->
@@ -136,6 +141,10 @@ object PdfEngine {
                         continue
                     }
                     val source=original.getPage(page.index)
+                    val stored=ScanLayer.read(source,page.index,detach=true)
+                    val words=review[page.index] ?: stored ?: if(recognize &&
+                        Inline.detect(original,page.index).notices.contains("Image-only scan"))
+                        ScanText.detect(source,page.index) else emptyList()
                     val scans=page.edits.values.filter { it.span.scan!=null }
                     val native=if(scans.isEmpty())page else page.copy(edits=page.edits.filterValues { it.span.scan==null })
                     val draw=ScanText.replace(original,source,scans)+Inline.rewrite(original,native){ span->
@@ -150,6 +159,7 @@ object PdfEngine {
                     for(group in (draw+page.marks).runs()){
                         Writer(out,target,page.sheet.copy(rotation=group.first().rotation),fonts,search).append(group)
                     }
+                    if(!previewOnly)ScanLayer.append(out,target,search,words.filterNot {it.id in page.edits})
                 }
                 out.save(dest)
             }
