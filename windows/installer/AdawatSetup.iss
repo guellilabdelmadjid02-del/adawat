@@ -1,5 +1,5 @@
 ﻿; Windows x64 • compile from the clean self-contained publish folder.
-#define AppVersion "1.3.0"
+#define AppVersion "1.3.2"
 #ifndef SourceDir
   #define SourceDir "..\build\v130\package"
 #endif

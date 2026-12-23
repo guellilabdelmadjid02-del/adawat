@@ -10,7 +10,7 @@
     <LangVersion>latest</LangVersion>
     <RuntimeIdentifiers>win-arm64;win-x64</RuntimeIdentifiers>
     <RuntimeIdentifiers Condition="'$(TargetFramework)' == 'net10.0'">linux-x64;linux-arm64</RuntimeIdentifiers>
-    <Version>1.3.0</Version>
+    <Version>1.3.2</Version>
     <Company>motalim-ai / Abd Elmadjid Guellil</Company>
     <Product>Adawat</Product>
     <Copyright>Based on Adawat (GPLv3) by motalim-ai. PDF Editor, Arabic OCR and release enhancements (c) 2026 Abd Elmadjid Guellil (guellilabdelmadjid02-del).</Copyright>

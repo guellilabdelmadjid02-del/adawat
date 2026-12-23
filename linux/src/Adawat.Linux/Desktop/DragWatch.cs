@@ -10,6 +10,7 @@ public interface IDragWatch : IDisposable
 {
     event Action<ModifierKey, PixelPoint>? KeyDuringDrag;
     event Action? DragEnded;
+    event Action? ShortcutPressed;
     /// <summary>True while the left button is still held, as far as the watcher knows.</summary>
     bool ButtonDown { get; }
     void Start();

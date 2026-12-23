@@ -1,9 +1,12 @@
 import AppKit
+import Carbon
 
 @MainActor
 final class StatusBarController: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
+    private var globalHotKey: EventHotKeyRef?
+    private var hotKeyHandler: EventHandlerRef?
 
     override init() {
         super.init()
@@ -13,6 +16,27 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         }
         menu.delegate = self
         item.menu = menu
+        installGlobalHotKey()
+    }
+
+    private func installGlobalHotKey() {
+        var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: OSType(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, context in
+            guard let context else { return OSStatus(eventNotHandledErr) }
+            MainActor.assumeIsolated {
+                Unmanaged<StatusBarController>.fromOpaque(context).takeUnretainedValue().openQR()
+            }
+            return noErr
+        }, 1, &eventType, Unmanaged.passUnretained(self).toOpaque(), &hotKeyHandler)
+        let identifier = EventHotKeyID(signature: 0x41574154, id: 1) // AWAT
+        let status = RegisterEventHotKey(UInt32(kVK_ANSI_Q), UInt32(optionKey | cmdKey), identifier,
+                                         GetApplicationEventTarget(), 0, &globalHotKey)
+        if status != noErr { NSLog("Adawat: could not register Option-Command-Q (%d)", status) }
+    }
+
+    deinit {
+        if let globalHotKey { UnregisterEventHotKey(globalHotKey) }
+        if let hotKeyHandler { RemoveEventHandler(hotKeyHandler) }
     }
 
     /// The app icon's citrus slice as a template: a rind, eight segment lines and a hub.
@@ -59,7 +83,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         let close = action("Close All Floats", #selector(closeFloats), key: "")
         close.isEnabled = FloatManager.shared.hasFloats
         menu.addItem(close)
-        menu.addItem(action("Create QR Code…", #selector(createQR), key: ""))
+        let qr = action("Create QR Code…", #selector(createQR), key: "q")
+        qr.keyEquivalentModifierMask = [.command, .option]
+        menu.addItem(qr)
         menu.addItem(.separator())
         menu.addItem(action("Welcome Guide…", #selector(showWelcome), key: ""))
         menu.addItem(action("Settings…", #selector(showSettings), key: ","))
@@ -75,7 +101,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func newFloat() { FloatManager.shared.createFloat() }
     @objc private func closeFloats() { FloatManager.shared.closeAll() }
-    @objc private func createQR() { QRWindow.openFromMenu() }
+    @objc private func createQR() { openQR() }
+    fileprivate func openQR() { QRWindow.openFromMenu() }
     @objc private func showWelcome() { WelcomeController.shared.show() }
     @objc private func showSettings() { SettingsController.shared.show() }
     @objc private func quit() { NSApp.terminate(nil) }

@@ -16,6 +16,13 @@ const KEYS = [
 export default class AdawatExtension extends Extension {
     enable() {
         this._dnd = global.backend.get_dnd();
+        this._keySignal = global.stage.connect('key-press-event', (_stage, event) => {
+            const state = event.get_state();
+            if (event.get_key_symbol() === Clutter.KEY_q &&
+                (state & Clutter.ModifierType.CONTROL_MASK) && (state & Clutter.ModifierType.MOD1_MASK))
+                this._send('shortcut qr');
+            return Clutter.EVENT_PROPAGATE;
+        });
         this._signals = [
             this._dnd.connect('dnd-enter', () => this._begin()),
             this._dnd.connect('dnd-leave', () => this._end()),
@@ -23,6 +30,8 @@ export default class AdawatExtension extends Extension {
     }
 
     disable() {
+        if (this._keySignal) global.stage.disconnect(this._keySignal);
+        this._keySignal = 0;
         for (const id of this._signals ?? [])
             this._dnd.disconnect(id);
         this._signals = null;

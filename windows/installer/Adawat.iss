@@ -1,12 +1,12 @@
 ﻿; Adawat for Windows: a per-user installer (no administrator rights), in Arabic or English.
 ; Built by windows/tools/build-installer.sh, which publishes the app and passes:
-;   /DArch=arm64|x64  /DSource=<published folder>  /DAppVersion=1.3.0
+;   /DArch=arm64|x64  /DSource=<published folder>  /DAppVersion=1.3.2
 
 #ifndef Arch
   #define Arch "arm64"
 #endif
 #ifndef AppVersion
-  #define AppVersion "1.3.0"
+  #define AppVersion "1.3.2"
 #endif
 #ifndef Source
   #define Source "..\build\publish\app-" + Arch

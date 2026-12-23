@@ -64,7 +64,9 @@ public sealed class Tray : IDisposable
         }, ""));
         var closeFloats = Item("Close All Floats", Floats.CloseAll, "");
         menu.Items.Add(closeFloats);
-        menu.Items.Add(Item("Create QR Code…", () => ToolWindows.Open("qr", []), ""));
+        var qr = Item("Create QR Code…", () => ToolWindows.Open("qr", []), "");
+        qr.InputGestureText = "Ctrl+Alt+Q";
+        menu.Items.Add(qr);
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("Welcome Guide…", WelcomeWindow.Present, ""));
         menu.Items.Add(Item("Settings…", SettingsWindow.Present, ""));

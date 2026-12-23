@@ -1,10 +1,10 @@
 <p align="center">
-  <a href="https://github.com/guellilabdelmadjid02-del/adawat/releases/tag/v1.3.1"><img src="docs/assets/hero-banner.png" alt="Adawat — an offline PDF editor for Windows and Android, styled in obsidian and crimson" width="100%"></a>
+  <a href="https://github.com/guellilabdelmadjid02-del/adawat/releases/tag/v1.3.2"><img src="docs/assets/hero-banner.png" alt="Adawat — an offline PDF editor for Windows and Android, styled in obsidian and crimson" width="100%"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/guellilabdelmadjid02-del/adawat/releases/tag/v1.3.1"><img alt="Latest release v1.3.1" src="https://img.shields.io/badge/Release-v1.3.1-B7193F?style=for-the-badge"></a>
-  <a href="#downloads-and-installation"><img alt="Windows x64 v1.3.0" src="https://img.shields.io/badge/Windows-x64%20v1.3.0-343A46?style=for-the-badge&logo=windows"></a>
+  <a href="https://github.com/guellilabdelmadjid02-del/adawat/releases/tag/v1.3.2"><img alt="Latest release v1.3.2" src="https://img.shields.io/badge/Release-v1.3.2-B7193F?style=for-the-badge"></a>
+  <a href="#downloads-and-installation"><img alt="Windows x64 v1.3.2" src="https://img.shields.io/badge/Windows-x64%20v1.3.2-343A46?style=for-the-badge&logo=windows"></a>
   <a href="#downloads-and-installation"><img alt="Android v1.3.1" src="https://img.shields.io/badge/Android-v1.3.1-343A46?style=for-the-badge&logo=android"></a>
 </p>
 
@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/guellilabdelmadjid02-del/adawat/releases/tag/v1.3.1"><strong>Download Adawat v1.3.1</strong></a>
+  <a href="https://github.com/guellilabdelmadjid02-del/adawat/releases/tag/v1.3.2"><strong>Download Adawat v1.3.2</strong></a>
   · <a href="#features">Features</a>
   · <a href="#downloads-and-installation">Install</a>
   · <a href="#license-attribution">License and attribution</a>
@@ -27,7 +27,7 @@
 
 ## Product showcase
 
-### Windows · v1.3.0
+### Windows · v1.3.2
 
 <p align="center">
   <img src="docs/assets/windows-editor.png" alt="Windows PDF editor with the Obsidian and crimson theme, command bar, page canvas and contextual inspector" width="88%">
@@ -38,6 +38,11 @@
   <img src="docs/assets/windows-find.png" alt="Windows Find and Replace panel in Adawat" width="88%">
 </p>
 <p align="center"><sub>Find and Replace with preview and reversible edits.</sub></p>
+
+<p align="center">
+  <img src="docs/assets/qr-hotkey.png" alt="Adawat QR generator open from the new Ctrl+Alt+Q shortcut" width="72%">
+</p>
+<p align="center"><sub>Open the QR generator anywhere with Ctrl+Alt+Q while Adawat is running.</sub></p>
 
 ### Android · v1.3.1
 
@@ -64,7 +69,7 @@ The [social preview image](docs/assets/social-preview.png) is sized for GitHub. 
 
 ## Features
 
-| Capability | Windows x64 · v1.3.0 | Android · v1.3.1 |
+| Capability | Windows x64 · v1.3.2 | Android · v1.3.1 |
 |---|---|---|
 | PDF editing | Inline text editing, formatting inspector, Find and Replace, redaction and preflight | Mobile-first editor with inline editing, Find and Replace, redaction, and preflight |
 | Arabic and RTL | Arabic-aware text handling and PDF font fallback | Arabic RTL selection and editing, mixed-script search, searchable Unicode export |
@@ -72,22 +77,23 @@ The [social preview image](docs/assets/social-preview.png) is sized for GitHub. 
 | Annotation | Highlight, underline, strikeout, pen, comment, text, image and signature | Eight tools: 01 Highlight · 02 Underline · 03 Strikeout · 04 Freehand Pen · 05 Comment · 06 Text Box · 07 Image · 08 Signature |
 | Editing controls | Toolbox, Enhance, formatting inspector, undo/redo and save | Touch-first dock, pinch-to-zoom, undo/redo, save/export and PDF-point formatting |
 | Files and privacy | Local processing | Local processing; documents stay on device unless you share or export them |
+| Quick QR access | Global **Ctrl+Alt+Q** shortcut | — |
 
 Android Arabic font matching includes measured DejaVu Sans glyph contours as a fallback. That fallback and searchable text improve editing of scanned documents, but recognition and replacement should still be proofread.
 
 ## Downloads and installation
 
-Download all v1.3.1 assets from the [GitHub release](https://github.com/guellilabdelmadjid02-del/adawat/releases/tag/v1.3.1).
+Download the latest assets from the [GitHub release](https://github.com/guellilabdelmadjid02-del/adawat/releases/tag/v1.3.2).
 
 ### Windows
 
-Download **[Adawat-win-x64-Setup.exe](https://github.com/guellilabdelmadjid02-del/adawat/releases/download/v1.3.1/Adawat-win-x64-Setup.exe)** and open it. The installer detects a fresh install, update, or repair, preserves your settings and files, and asks you to close Adawat yourself if it is running. The Windows app and binaries in this release remain **v1.3.0**.
+Download **[Adawat-Setup-x64.exe](https://github.com/guellilabdelmadjid02-del/adawat/releases/download/v1.3.2/Adawat-Setup-x64.exe)** and open it. The installer detects a fresh install, update, or repair, preserves your settings and files, and closes Adawat before replacing its files. Press **Ctrl+Alt+Q** to open the QR generator from anywhere while Adawat is running.
 
 The Windows executable is currently unsigned, so Windows may show a SmartScreen warning. Review the published checksums before running it.
 
 ### Android
 
-Download **[Adawat-Android.apk](https://github.com/guellilabdelmadjid02-del/adawat/releases/download/v1.3.1/Adawat-Android.apk)** and open it on Android 10 or later. Install over v1.2.1 or v1.3.0 to update in place and keep the existing app data; the package ID and debug signing certificate are unchanged. Android may show the usual prompt for installing an APK downloaded outside Google Play. This APK is debug-signed, not Play Store release-signed.
+Download **[Adawat-Android.apk](https://github.com/guellilabdelmadjid02-del/adawat/releases/download/v1.3.2/Adawat-Android.apk)** and open it on Android 10 or later. The Android app is unchanged from v1.3.1. Install over v1.2.1 or v1.3.0 to update in place and keep the existing app data; the package ID and debug signing certificate are unchanged. Android may show the usual prompt for installing an APK downloaded outside Google Play. This APK is debug-signed, not Play Store release-signed.
 
 ### Verify SHA-256 on Windows
 
@@ -115,7 +121,7 @@ Compare the output with **SHA256SUMS.txt** attached to the release.
 - Some Arabic replacements use a visual fallback when the source font cannot encode the new characters. Searchability of the original text and the replacement rendering are separate checks.
 - Redaction export removes the targeted page content/text layer; flattened pages do not sanitize document-wide metadata.
 - Windows and Android signing differ: Windows binaries are unsigned and the Android APK is debug-signed.
-- Windows stays on v1.3.0 in this release; Android is v1.3.1.
+- Windows is v1.3.2; Android remains v1.3.1.
 
 ## License & attribution
 

@@ -15,6 +15,7 @@ public sealed class ShellDragWatch : IDragWatch
 {
     public event Action<ModifierKey, PixelPoint>? KeyDuringDrag;
     public event Action? DragEnded;
+    public event Action? ShortcutPressed;
 
     private Socket? _listener;
     private volatile bool _dragging;
@@ -68,6 +69,9 @@ public sealed class ShellDragWatch : IDragWatch
         if (parts.Length == 0) return;
         switch (parts[0])
         {
+            case "shortcut" when parts.Length >= 2 && parts[1] == "qr":
+                Dispatcher.UIThread.Post(() => ShortcutPressed?.Invoke());
+                break;
             case "begin":
                 _dragging = true;
                 break;

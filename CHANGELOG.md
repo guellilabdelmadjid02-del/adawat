@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.3.2 — Global QR shortcut
+
+### Windows, macOS and Linux
+
+- Open the QR generator from anywhere with **Ctrl+Alt+Q** on Windows and Linux, or **Option+Command+Q** on macOS.
+- Added the shortcut to the macOS menu bar command and registered it for desktop-wide use.
+- Linux supports X11 and GNOME Wayland. Other Wayland desktops do not allow apps to register global shortcuts.
+- GNOME Wayland users need one sign-out/sign-in after the app update so GNOME reloads the updated extension.
+- Added a new QR generator screenshot at `docs/assets/qr-hotkey.png`.
+
+### Verification
+
+- Windows app build: passed.
+- Linux app build: passed.
+- GNOME extension JavaScript syntax check: passed.
+- The macOS implementation could not be built in the Windows release environment.
+
 ## v1.3.1 — Android release
 
 **Windows binaries remain at v1.3.0.** This release adds the Android v1.3.1 PDF editing and Arabic OCR work while preserving the existing Android package ID and signing certificate for in-place updates.

@@ -105,6 +105,7 @@ public sealed class AdawatApp : Application
         _drags = DragWatch.ForSession();
         if (_drags != null)
         {
+            _drags.ShortcutPressed += () => ToolWindows.Open("qr", []);
             _drags.KeyDuringDrag += (key, point) =>
             {
                 var settings = Settings.Current;

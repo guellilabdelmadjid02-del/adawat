@@ -14,6 +14,7 @@ public sealed class X11DragWatch : IDragWatch
 {
     public event Action<ModifierKey, PixelPoint>? KeyDuringDrag;
     public event Action? DragEnded;
+    public event Action? ShortcutPressed;
 
     private IntPtr _display;
     private IntPtr _root;
@@ -31,6 +32,8 @@ public sealed class X11DragWatch : IDragWatch
         _display = X.XOpenDisplay(IntPtr.Zero);
         if (_display == IntPtr.Zero) { Log.Write("X11: cannot open the display; the wheel will not open on drags"); return; }
         _root = X.XDefaultRootWindow(_display);
+        _qrKeycode = X.XKeysymToKeycode(_display, 0x71); // q
+        if (_qrKeycode != 0) X.XGrabKey(_display, _qrKeycode, X.ControlMask | X.Mod1Mask, _root, false, 1, 1);
         _xdndSelection = X.XInternAtom(_display, "XdndSelection", false);
         if (X.XFixesQueryExtension(_display, out _fixesEvent, out _))
             X.XFixesSelectSelectionInput(_display, _root, _xdndSelection, X.XFixesSetSelectionOwnerNotifyMask);
@@ -56,6 +59,8 @@ public sealed class X11DragWatch : IDragWatch
             {
                 X.XNextEvent(_display, eventBuffer);
                 var type = BitConverter.ToInt32(eventBuffer, 0);
+                if (type == 2 && _qrKeycode != 0 && BitConverter.ToUInt32(eventBuffer, 84) == _qrKeycode)
+                    Dispatcher.UIThread.Post(() => ShortcutPressed?.Invoke());
                 if (_fixesEvent != 0 && type == _fixesEvent + X.XFixesSelectionNotify) ownerChanged = true;
             }
             if (!X.XQueryPointer(_display, _root, out _, out _, out var x, out var y, out _, out _, out var mask))
@@ -107,7 +112,11 @@ public sealed class X11DragWatch : IDragWatch
     {
         _running = false;
         _thread?.Join(500);
-        if (_display != IntPtr.Zero) X.XCloseDisplay(_display);
+        if (_display != IntPtr.Zero)
+        {
+            if (_qrKeycode != 0) X.XUngrabKey(_display, _qrKeycode, X.ControlMask | X.Mod1Mask, _root);
+            X.XCloseDisplay(_display);
+        }
         _display = IntPtr.Zero;
     }
 
@@ -124,6 +133,9 @@ public sealed class X11DragWatch : IDragWatch
         [DllImport("libX11.so.6")] public static extern IntPtr XInternAtom(IntPtr display, string name, bool onlyIfExists);
         [DllImport("libX11.so.6")] public static extern IntPtr XGetSelectionOwner(IntPtr display, IntPtr selection);
         [DllImport("libX11.so.6")] public static extern int XFlush(IntPtr display);
+        [DllImport("libX11.so.6")] public static extern byte XKeysymToKeycode(IntPtr display, nuint keysym);
+        [DllImport("libX11.so.6")] public static extern int XGrabKey(IntPtr display, int keycode, uint modifiers, IntPtr window, bool ownerEvents, int pointerMode, int keyboardMode);
+        [DllImport("libX11.so.6")] public static extern int XUngrabKey(IntPtr display, int keycode, uint modifiers, IntPtr window);
         [DllImport("libX11.so.6")] public static extern int XPending(IntPtr display);
         [DllImport("libX11.so.6")] public static extern int XNextEvent(IntPtr display, byte[] eventReturn);
         [DllImport("libX11.so.6")]
@@ -132,4 +144,6 @@ public sealed class X11DragWatch : IDragWatch
         [DllImport("libXfixes.so.3")] public static extern bool XFixesQueryExtension(IntPtr display, out int eventBase, out int errorBase);
         [DllImport("libXfixes.so.3")] public static extern void XFixesSelectSelectionInput(IntPtr display, IntPtr window, IntPtr selection, ulong eventMask);
     }
+
+    private byte _qrKeycode;
 }

@@ -32,6 +32,7 @@ public sealed class AdawatApp : Application
     private readonly DragMonitor _drags = new();
     private WheelWindow? _wheel;
     private Tray? _tray;
+    private GlobalQrHotKey? _qrHotKey;
 
     public AdawatApp()
     {
@@ -84,6 +85,7 @@ public sealed class AdawatApp : Application
             return dialog.ShowDialog() == true ? dialog.FolderName : null;
         }));
         _tray = new Tray();
+        _qrHotKey = new GlobalQrHotKey();
         if (!Settings.Current.HasSeenWelcome) WelcomeWindow.Present();
         if (AppContext.BaseDirectory.Contains(@"\bin\Release\", StringComparison.OrdinalIgnoreCase))
         {
@@ -96,6 +98,7 @@ public sealed class AdawatApp : Application
         LiveRefresh.Stop();
         _drags.Dispose();
         _tray?.Dispose();
+        _qrHotKey?.Dispose();
         base.OnExit(e);
     }
 }
